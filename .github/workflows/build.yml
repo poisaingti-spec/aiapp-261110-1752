@@ -1,0 +1,92 @@
+name: Build Match Coach APK
+
+on:
+  push:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      # Starter detector bundled into the APK: YOLOv8n (COCO, "person" class) exported to ONNX.
+      # Replace it in the app with your own model trained on gameplay (see training/).
+      - name: Export starter model
+        continue-on-error: true
+        run: |
+          pip install --quiet torch torchvision --index-url https://download.pytorch.org/whl/cpu
+          pip install --quiet ultralytics onnx onnxslim
+          cd "$RUNNER_TEMP"
+          yolo export model=yolov8n.pt format=onnx imgsz=640 opset=12 simplify=True
+          mkdir -p "$GITHUB_WORKSPACE/app/src/main/assets/models"
+          cp yolov8n.onnx "$GITHUB_WORKSPACE/app/src/main/assets/models/yolov8n-coco.onnx"
+          ls -la "$GITHUB_WORKSPACE/app/src/main/assets/models"
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: 8.10.2
+
+      - name: Signing key
+        env:
+          KS_B64: ${{ secrets.MC_KEYSTORE_B64 }}
+          KS_PASS: ${{ secrets.MC_KEY_PASS }}
+        run: |
+          if [ -n "$KS_B64" ]; then
+            echo "$KS_B64" | base64 -d > "$RUNNER_TEMP/release.jks"
+            echo "MC_KEYSTORE=$RUNNER_TEMP/release.jks" >> "$GITHUB_ENV"
+            echo "MC_KEY_PASS=$KS_PASS" >> "$GITHUB_ENV"
+          else
+            echo "::warning::No MC_KEYSTORE_B64 secret: APK signed with a temporary key (uninstall before installing a newer build)"
+          fi
+
+      - name: Build
+        run: |
+          set -o pipefail
+          gradle assembleRelease --stacktrace 2>&1 | tee build.log
+
+      - name: Report compile errors
+        if: failure()
+        run: |
+          grep -E "^e: |error:|What went wrong|Could not resolve" -A2 build.log | head -80 | while IFS= read -r l; do
+            echo "::error::${l//%/%25}"
+          done
+
+      - name: Collect APK
+        run: |
+          mkdir -p apk
+          cp app/build/outputs/apk/release/app-release.apk apk/MatchCoach.apk
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MatchCoach-apk
+          path: apk/MatchCoach.apk
+
+      - name: Publish release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: matchcoach-v${{ github.run_number }}
+          name: Match Coach v${{ github.run_number }}
+          target_commitish: ${{ github.sha }}
+          files: apk/MatchCoach.apk
+
+      - name: Commit APK to branch
+        run: |
+          git config user.name "github-actions"
+          git config user.email "github-actions@users.noreply.github.com"
+          git add -f apk/MatchCoach.apk
+          git commit -m "Add built APK [skip ci]"
+          git push
