@@ -2242,7 +2242,7 @@ class BuildAgent(
         // ARIN-PROTECTED: credit-saver — 1) a fix that worked before for this exact error (no AI at all); 2) Claude
         // researches and returns the patch (code-only), so your model reads a short answer instead of web pages.
         // Your model stays the boss: it makes the change. If Claude can't help, your model researches as before.
-        if (com.arin.selffix.CreditSaver.on(context) && !workerOn() && !com.arin.selffix.GodmodeRouting.routesThroughGodmode(context)) {
+        if (com.arin.selffix.CreditSaver.on(context) && !workerOn() && context?.let { com.arin.selffix.GodmodeRouting.routesThroughGodmode(it) } != true) {
             val ctx = context!!
             // strict-tab-scope: a remembered fix holds this build's code, so it is reused only by this same build tab.
             val sig = buildTab + "|" + com.arin.selffix.CreditSaver.signature(errors).ifBlank { realErrorLine(errors).take(160) }
