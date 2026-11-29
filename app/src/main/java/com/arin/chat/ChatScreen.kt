@@ -251,7 +251,7 @@ fun ChatScreen(
                         onProject = onOpenProject,
                     )
                     // All modes deliberately reuse this same ChatScreen: composer, attachments, tools, history and menus stay available.
-                    GodmodeModePicker(vm)
+                    if (com.arin.selffix.Team.on(androidx.compose.ui.platform.LocalContext.current)) GodmodeModePicker(vm)
                     // Real usage, at the top (away from the message box).
                     Box(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 2.dp)) { com.arin.claudecode.UsageBar(vm) }
                 }
@@ -317,7 +317,7 @@ private fun GodmodeModePicker(vm: ChatViewModel) {
             }
         }
         Text(
-            vm.godmodeMode.subtitle + " · Main model: ${vm.modelLabel()} (any model). G0DM0D3 manages the middle model and helper; the main model checks their work.",
+            if (vm.godmodeMode == com.arin.selffix.GodmodeMode.STANDALONE) "G0DM0D3 is the main model: it takes your message, directs its two models (middle model and helper) and answers you." else vm.godmodeMode.subtitle + " · Main model: ${vm.modelLabel()} directs, inspects, checks and builds; G0DM0D3's two models do all the heavy work.",
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             maxLines = 2,

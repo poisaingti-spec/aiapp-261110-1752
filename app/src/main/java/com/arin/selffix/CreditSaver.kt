@@ -10,6 +10,7 @@ import java.io.File
 import java.util.concurrent.ConcurrentHashMap
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -322,6 +323,16 @@ private fun WorkerModeUi(vm: com.arin.chat.ChatViewModel) {
             " · " + w.model.ifBlank { "default model" }
     }
     androidx.compose.material3.HorizontalDivider()
+    var team by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(Team.on(c)) }
+    androidx.compose.foundation.layout.Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+        androidx.compose.foundation.layout.Column(androidx.compose.ui.Modifier.weight(1f)) {
+            androidx.compose.material3.Text("Model team (G0DM0D3, middle models and helpers)")
+            androidx.compose.material3.Text(if (team) "On: G0DM0D3 manages the middle models and helpers." else
+                "Off: strictly only your main model does the work. G0DM0D3, middle models and helpers are not used.", style = small, color = dim)
+        }
+        androidx.compose.material3.Switch(team, { team = it; Team.set(c, it) })
+    }
+    if (!team) return
     androidx.compose.foundation.layout.Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
         androidx.compose.foundation.layout.Column(androidx.compose.ui.Modifier.weight(1f)) {
             androidx.compose.material3.Text("Configure G0DM0D3 middle-model pool")
@@ -352,10 +363,13 @@ private fun WorkerModeUi(vm: com.arin.chat.ChatViewModel) {
     androidx.compose.material3.Text("3 · Helper — G0DM0D3 can assign independent review and verification tasks to this model. It never receives your original chat:", style = small)
     var hp by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(ClaudeHelper.helper(c)) }
     val choices = listOf(ClaudeHelper.Helper("claude") to "Claude (login or key)", ClaudeHelper.Helper("chatgpt") to "ChatGPT", ClaudeHelper.Helper("gemini") to "Gemini",
-        ClaudeHelper.Helper("free") to "Free models", ClaudeHelper.Helper("offline") to "Offline model (on the phone)") +
-        vm.savedApis.map { ClaudeHelper.Helper("custom", "", it.slotId, it.name) to it.name }
+        ClaudeHelper.Helper("free") to "Free models") +
+        ClaudeHelper.offlineChoices(c).map { it to (it.apiName + " (offline, on this phone)") }.ifEmpty {
+            listOf(ClaudeHelper.Helper("offline") to "Offline model (download one in Settings → Offline models)")
+        } +
+        vm.savedApis.filterNot { it.id.startsWith("local:") }.map { ClaudeHelper.Helper("custom", "", it.slotId, it.name) to it.name }
     choices.forEach { (h, n) ->
-        val sel = hp.kind == h.kind && (h.kind != "custom" || hp.apiId == h.apiId)
+        val sel = hp.kind == h.kind && ((h.kind != "custom" && h.kind != "offline") || hp.apiId == h.apiId)
         androidx.compose.foundation.layout.Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
             androidx.compose.material3.RadioButton(sel, { hp = h.copy(model = ""); vm.setHelper(hp) })
             androidx.compose.material3.Text(n, style = small)
@@ -369,6 +383,7 @@ private fun WorkerModeUi(vm: com.arin.chat.ChatViewModel) {
     ModelList(helperModels, hp.model) { m -> hp = hp.copy(model = m); vm.setHelper(hp) }
     androidx.compose.material3.OutlinedTextField(hp.model, { v -> hp = hp.copy(model = v.trim()); vm.setHelper(hp) },
         label = { androidx.compose.material3.Text("Helper model (blank = its default)") }, singleLine = true)
+    MoreHelpersUi(vm, choices)
     val used = CreditSaver.freePoolUsed(c)
     if (used > 0 || vm.savedApis.any { it.baseUrl.contains("experientiallabs") })
         androidx.compose.material3.Text("Experiential Labs free pool today: ${"%,d".format(used)} / 1,000,000 tokens (resets 5:30 AM India time). " +
@@ -427,5 +442,57 @@ private fun ModelList(models: List<com.arin.llm.ModelOption>?, selected: String,
                 }
             }
         }
+    }
+}
+
+/** Settings: more helpers after the main one. G0DM0D3 can give them work, and the next one is asked when one fails. */
+@androidx.compose.runtime.Composable
+private fun MoreHelpersUi(vm: com.arin.chat.ChatViewModel, choices: List<Pair<ClaudeHelper.Helper, String>>) {
+    val c = androidx.compose.ui.platform.LocalContext.current
+    val small = androidx.compose.material3.MaterialTheme.typography.bodySmall
+    val dim = androidx.compose.material3.MaterialTheme.colorScheme.onSurfaceVariant
+    var extra by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(ClaudeHelper.extraHelpers(c)) }
+    var adding by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
+    fun save(l: List<ClaudeHelper.Helper>) { extra = l; ClaudeHelper.setExtraHelpers(c, l) }
+    androidx.compose.material3.Text("More helpers — optional. Add one or several; G0DM0D3 can give them work, and if a helper can't be " +
+        "reached the next one is asked.", style = small)
+    if (extra.isEmpty()) androidx.compose.material3.Text("None yet.", style = small, color = dim)
+    extra.forEachIndexed { i, h ->
+        androidx.compose.foundation.layout.Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+            androidx.compose.material3.Text("Helper ${i + 2}. " + h.label, style = small, modifier = androidx.compose.ui.Modifier.weight(1f))
+            if (i > 0) androidx.compose.material3.TextButton({ save(extra.toMutableList().apply { add(i - 1, removeAt(i)) }) }) { androidx.compose.material3.Text("↑") }
+            androidx.compose.material3.TextButton({ save(extra.toMutableList().apply { removeAt(i) }) }) { androidx.compose.material3.Text("✕") }
+        }
+    }
+    androidx.compose.material3.TextButton({ adding = true }) { androidx.compose.material3.Text("+ Add helper") }
+    if (adding) {
+        var pick by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(choices.first().first) }
+        var model by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf("") }
+        var models by androidx.compose.runtime.remember(pick.kind, pick.apiId) { androidx.compose.runtime.mutableStateOf<List<com.arin.llm.ModelOption>?>(null) }
+        androidx.compose.runtime.LaunchedEffect(pick.kind, pick.apiId) {
+            models = runCatching { ClaudeHelper.models(c, pick.kind, vm.savedApis.firstOrNull { it.slotId == pick.apiId }) }.getOrDefault(emptyList())
+        }
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { adding = false },
+            title = { androidx.compose.material3.Text("Add a helper") },
+            text = {
+                androidx.compose.foundation.layout.Column(androidx.compose.ui.Modifier.verticalScroll(androidx.compose.foundation.rememberScrollState())) {
+                    choices.forEach { (h, n) ->
+                        val sel = pick.kind == h.kind && ((h.kind != "custom" && h.kind != "offline") || pick.apiId == h.apiId)
+                        androidx.compose.foundation.layout.Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                            androidx.compose.material3.RadioButton(sel, { pick = h; model = "" })
+                            androidx.compose.material3.Text(n, style = small)
+                        }
+                    }
+                    ModelList(models, model) { model = it }
+                    androidx.compose.material3.OutlinedTextField(model, { model = it.trim() },
+                        label = { androidx.compose.material3.Text("Model (blank = its default)") }, singleLine = true)
+                }
+            },
+            confirmButton = {
+                androidx.compose.material3.TextButton({ save(extra + pick.copy(model = model)); adding = false }) { androidx.compose.material3.Text("Add") }
+            },
+            dismissButton = { androidx.compose.material3.TextButton({ adding = false }) { androidx.compose.material3.Text("Cancel") } },
+        )
     }
 }

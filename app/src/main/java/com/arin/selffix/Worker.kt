@@ -38,8 +38,8 @@ object Worker {
         }
     }
 
-    fun on(c: Context?): Boolean = c != null && (
-        GodmodeRouting.routesThroughGodmode(c) ||
+    fun on(c: Context?): Boolean = c != null && Team.on(c) && (
+        Team.godmode(c) ||
             (CreditSaver.on(c) && CreditSaver.workerMode(c) && CreditSaver.workers(c).isNotEmpty())
         )
 
@@ -58,7 +58,7 @@ object Worker {
     /** What the boss is told in chat when worker mode is on. */
     fun instructions(c: Context): String {
         if (!on(c)) return ""
-        if (GodmodeRouting.routesThroughGodmode(c)) return GodmodeRouting.mainModelInstructions(GodmodeRouting.current(c))
+        if (Team.godmode(c)) return GodmodeRouting.mainModelInstructions(GodmodeRouting.current(c))
         return instructionsText(names(c))
     }
 
@@ -128,13 +128,26 @@ object Worker {
     }
 
     internal suspend fun godmodeTargets(c: Context): List<Target> {
-        val helper = runCatching { ClaudeHelper.asWriter(c) }.getOrNull()?.let { r ->
-            Target(r.key, r.model, r.endpoint, CreditSaver.Worker("helper", r.model), r.provider)
+        if (!Team.on(c)) return emptyList()
+        val configuredMiddle = CreditSaver.workers(c).filterNot { it.apiId == "godmode" }
+        val middle = configuredMiddle.mapNotNull { w -> targetFor(c, w) }
+            .sortedBy { if (CreditSaver.refused(c, it.w, "chat")) 1 else 0 }
+        // The phone runs one offline model at a time: G0DM0D3 gets at most one offline model in its team.
+        var offlineTaken = middle.any { t -> t.endpoint?.baseUrl?.let { com.arin.llm.LocalModel.isLocal(it) } == true }
+        // More helpers (Settings → Worker Mode): G0DM0D3 can give them work too; they come before the main helper.
+        val moreHelpers = ClaudeHelper.extraHelpers(c).mapIndexedNotNull { i, h ->
+            if (h.kind == "offline" && offlineTaken) null
+            else runCatching { ClaudeHelper.asWriter(c, h) }.getOrNull()?.let { r ->
+                if (h.kind == "offline") offlineTaken = true
+                Target(r.key, r.model, r.endpoint, CreditSaver.Worker("helper${i + 2}", r.model), r.provider)
+            }
         }
         // The helper is the last one to try, so the boss never has to do the heavy work itself.
-        val configuredMiddle = CreditSaver.workers(c).filterNot { it.apiId == "godmode" }
-        return configuredMiddle.mapNotNull { w -> targetFor(c, w) }
-            .sortedBy { if (CreditSaver.refused(c, it.w, "chat")) 1 else 0 } + listOfNotNull(helper)
+        val main = ClaudeHelper.helper(c)
+        val helper = if (main.kind == "offline" && offlineTaken) null else runCatching { ClaudeHelper.asWriter(c, main) }.getOrNull()?.let { r ->
+            Target(r.key, r.model, r.endpoint, CreditSaver.Worker("helper", r.model), r.provider)
+        }
+        return middle + moreHelpers + listOfNotNull(helper)
     }
 
     /** One model call owned by G0DM0D3. It cannot invoke another worker/helper or access chat history. */
@@ -200,8 +213,8 @@ object Worker {
         // person's own words: those go only to the main model).
         val (task, did, hidden) = Delegation.gateFull(c, "worker", task0, tab, project, requirements, ownerTexts)
         val started = System.currentTimeMillis()
-        val r = if (GodmodeRouting.routesThroughGodmode(c)) {
-            GodmodeMiddle.run(c, task, boss, tab.ifBlank { did }, ownerTexts, onStatus)
+        val r = if (Team.godmode(c)) {
+            keepOfflineModel(c) { GodmodeMiddle.run(c, task, boss, tab.ifBlank { did }, ownerTexts, onStatus) }
         } else runInner(c, task, boss, system, tab.ifBlank { did }, onStatus)
         Delegation.finish(c, did, when { r.ok -> "done"; r.verdict.kind.refusal -> "refused"; else -> "failed" },
             who = r.who.ifBlank { r.attempts.lastOrNull()?.who.orEmpty() }, role = "worker", verdict = r.verdict,

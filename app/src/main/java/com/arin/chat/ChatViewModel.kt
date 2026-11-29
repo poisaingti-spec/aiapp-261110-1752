@@ -227,9 +227,9 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         com.arin.selffix.GodmodeModeStore.set(getApplication(), mode)
         godmodeMode = mode
         notice = when (mode) {
-            com.arin.selffix.GodmodeMode.ARIN -> "Arin Mode: ${modelLabel()} leads; G0DM0D3 manages the middle model and helper, and ${modelLabel()} checks their work."
-            com.arin.selffix.GodmodeMode.STANDALONE -> "G0DM0D3 Mode: every request goes through G0DM0D3; ${modelLabel()} checks the result before using it."
-            com.arin.selffix.GodmodeMode.HYBRID -> "Hybrid Mode: ${modelLabel()} leads; G0DM0D3 manages the team for bigger tasks, and ${modelLabel()} checks their work."
+            com.arin.selffix.GodmodeMode.ARIN -> "Arin Mode: ${modelLabel()} directs, inspects, checks and builds; G0DM0D3's two models do all the heavy work."
+            com.arin.selffix.GodmodeMode.STANDALONE -> "G0DM0D3 Mode: G0DM0D3 is the main model. It takes your message, directs its two models (middle model and helper) and answers you."
+            com.arin.selffix.GodmodeMode.HYBRID -> "Hybrid Mode: ${modelLabel()} directs, inspects, checks and builds; G0DM0D3's two models do all the heavy work."
         }
     }
 
@@ -2744,7 +2744,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
     fun startHelperTalk() {
         if (!claudeHelperOn) setClaudeHelper(true)
         helperTalk = true
-        notice = if (com.arin.selffix.GodmodeRouting.routesThroughGodmode(getApplication()))
+        notice = if (com.arin.selffix.Team.godmode(getApplication()))
             "Helper Talk is on: ${modelLabel()} prepares a brief and G0DM0D3 coordinates the helper; the helper never sees your original message."
         else "${modelLabel()} reads every message first, then takes $helperLabel's help. $helperLabel helps and then forgets."
     }
@@ -2794,7 +2794,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         com.arin.app.ReplyService.hold(app, "helper")
         ArinApp.scope.launch {
             val answer = withContext(Dispatchers.IO) {
-                if (com.arin.selffix.GodmodeRouting.routesThroughGodmode(app))
+                if (com.arin.selffix.Team.godmode(app))
                     askThroughGodmodeGateway("Please provide helper analysis for this request: $q", list.filter { it.fromUser }.map { it.text })
                 else com.arin.selffix.ClaudeHelper.ask(source = "claude-code", context = app, question = "A model asks you: $q")
             }
@@ -2809,7 +2809,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Asks the helper and returns its answer (for tabs that show it themselves). */
     suspend fun askHelper(question: String, context: String = "", source: String = "all"): String = withContext(Dispatchers.IO) {
-        if (com.arin.selffix.GodmodeRouting.routesThroughGodmode(getApplication()))
+        if (com.arin.selffix.Team.godmode(getApplication()))
             askThroughGodmodeGateway("Helper request: $question\nRelevant supplied context: ${context.take(8_000)}")
         else com.arin.selffix.ClaudeHelper.ask(source = source, context = getApplication(), question = question)
     }
@@ -2829,7 +2829,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
     fun talkToHelper(question: String, intoChat: Boolean = true) {
         val q = question.trim()
         if (q.isEmpty()) return
-        if (!claudeHelperOn && !com.arin.selffix.GodmodeRouting.routesThroughGodmode(getApplication())) {
+        if (!claudeHelperOn && !com.arin.selffix.Team.godmode(getApplication())) {
             notice = "Switch the AI helper on first (⋮ menu)."; return
         }
         val who = helperLabel
@@ -2844,7 +2844,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         com.arin.app.ReplyService.hold(app, "helper")
         ArinApp.scope.launch {
             val answer = withContext(Dispatchers.IO) {
-                if (com.arin.selffix.GodmodeRouting.routesThroughGodmode(app))
+                if (com.arin.selffix.Team.godmode(app))
                     askThroughGodmodeGateway("Please obtain a helper review for this request: $q", if (intoChat) messages.filter { it.fromUser }.map { it.text } else emptyList())
                 else com.arin.selffix.ClaudeHelper.ask(source = "chat", context = app, question = "A model asks you: $q")
             }
@@ -3023,7 +3023,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
             status = null
         }
         // ARIN-PROTECTED: the same error keeps failing: ask Claude for help, whichever model this chat uses.
-        if (streak >= 3 && web.isNotBlank() && !com.arin.selffix.GodmodeRouting.routesThroughGodmode(getApplication())) {
+        if (streak >= 3 && web.isNotBlank() && !com.arin.selffix.Team.godmode(getApplication())) {
             val app = getApplication<Application>()
             if (com.arin.selffix.ClaudeHelper.route(app, "chat") != null) {
                 status = "Asking the AI helper about the error"
@@ -3034,7 +3034,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
             }
         }
         // ARIN-PROTECTED: team-work in every tab — the worker reads the research and gives the boss a short summary.
-        if (boss != null && web.isNotBlank() && !com.arin.selffix.GodmodeRouting.routesThroughGodmode(getApplication())) {
+        if (boss != null && web.isNotBlank() && !com.arin.selffix.Team.godmode(getApplication())) {
             web = com.arin.selffix.TeamWork.digest(getApplication<Application>(), errorQuery, web, boss) { _, s -> status = s }
             status = null
         }
@@ -3105,7 +3105,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
     fun send(text: String) {
         // Talking with the AI helper: the chat's own model reads the whole message first and drafts its answer; then the
         // helper helps it, and the model gives the final answer (see consultHelper in the reply loop).
-        consultNext = helperTalk && claudeHelperOn && !com.arin.selffix.GodmodeRouting.routesThroughGodmode(getApplication())
+        consultNext = helperTalk && claudeHelperOn && !com.arin.selffix.Team.godmode(getApplication())
         // "Roll back" / "undo the last change": the app's files go back to how they were before the last change
         // (safe: a new commit on top, so it can itself be undone). Only on the owner's own words.
         if (!streaming && Regex("""(?i)^\s*(please\s+)?(roll\s*back|undo (the |my )?last (change|update|build))\b""").containsMatchIn(text) && rollBack(text)) return
@@ -3350,7 +3350,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         val hasChatBuild = history.any { !it.fromUser && (it.text.startsWith("🛠️") || it.text.startsWith("⚠️ **The build")) }
         val app = getApplication<Application>()
         val operatingMode = com.arin.selffix.GodmodeRouting.current(app)
-        val godmodeGateway = com.arin.selffix.GodmodeRouting.routesThroughGodmode(app)
+        val godmodeGateway = com.arin.selffix.Team.godmode(app)
         // Each chat runs its own reply; others keep going in the background.
         // With the AI helper switched on, it helps the model from the start to the end of every reply.
         val run = Run(chatKey(), title, messages.toList()).also { it.consultHelper = consultNext || claudeHelperOn; it.askedHelper = consultNext; consultNext = false }
@@ -3446,10 +3446,15 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                     "and it can be switched on for this chat from the ⋮ menu → Activate reverse engineering (REA).")
                 if (helperTalk && godmodeGateway) system += "\n\nHELPER TALK IS ON: delegate this request through <ask_worker> so G0DM0D3 can assign its helper/reviewer stage. Never contact the helper directly."
                 if (godmodeGateway) system += "\n\nMAIN MODEL: you are ${com.arin.selffix.Worker.nice(m)}, Arin's main model chosen by the person in Settings. " +
-                    "CHECK EVERY G0DM0D3 RESULT against the person's request, point by point. " +
-                    "If anything is missing, wrong, simplified or different, send it back with <ask_worker>CORRECTION: each problem and exactly " +
-                    "what to change</ask_worker> (Arin attaches the rejected result for G0DM0D3; up to $GODMODE_MAX_CORRECTIONS corrections). Only " +
-                    "when it fully matches the request do YOU add it to the source code or files with Arin's tools, then answer the person."
+                    "YOUR ROLE IS ONLY TO DIRECT, INSPECT, CHECK AND BUILD. ALL heavy work (writing or changing code, research, analysis, long " +
+                    "answers, documents) is done by G0DM0D3's two models: send it through <ask_worker>. Never write that work yourself. " +
+                    "Your brief must carry EVERY requirement of the person's request exactly, without changing, simplifying, dropping or adding " +
+                    "anything (restate each one in full; G0DM0D3's privacy filter removes word-for-word copies). " +
+                    "CHECK EVERY G0DM0D3 RESULT against the request, point by point. If anything is missing, wrong, simplified or different, send it " +
+                    "back with <ask_worker>CORRECTION: each problem and exactly what to change</ask_worker> (Arin attaches the rejected result; up to " +
+                    "$GODMODE_MAX_CORRECTIONS corrections). When it fully matches, apply it exactly as delivered (Arin's tools), check that the source " +
+                    "code is as the person asked, and build the APK when the person asks for a build. If it still does not match after the last " +
+                    "correction, do not fix it yourself: tell the person what is still wrong."
                 if (voiceMode) system += VOICE_SPOKEN_STYLE
                 // Linux, the terminal and GitHub: available whenever the task needs them.
                 if (!offline) {
@@ -3482,7 +3487,33 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                 // The files the person uploaded in this chat: the helper can read them too.
                 val chatFiles = history.flatMap { it.attachments }.takeLast(12)
                 var searches = 0
-                while (true) {
+                // G0DM0D3 mode: G0DM0D3 is the manager and answers itself. It instructs its two models (middle model and
+                // helper) from the person's request and returns their final work; the main model is not used here.
+                if (godmodeGateway && operatingMode == com.arin.selffix.GodmodeMode.STANDALONE) {
+                    val lastAsk = history.lastOrNull { it.fromUser }
+                    val request = userSaid.ifBlank { lastAsk?.text.orEmpty() }
+                    val earlier = history.dropLast(1).lastOrNull { !it.fromUser }?.text.orEmpty()
+                    val files = lastAsk?.attachments.orEmpty()
+                    val task = buildString {
+                        appendLine("REQUEST TO FULFIL (follow it exactly, completely and in the same language):")
+                        appendLine(request.take(12_000))
+                        files.forEach { a ->
+                            appendLine()
+                            appendLine("ATTACHED FILE ${a.name}" + if (a.text.isBlank()) " (no readable text)" else ":")
+                            if (a.text.isNotBlank()) appendLine(a.text.take(8_000))
+                        }
+                        if (earlier.isNotBlank()) {
+                            appendLine()
+                            appendLine("G0DM0D3'S PREVIOUS ANSWER IN THIS CHAT (for follow-up requests):")
+                            appendLine(Prompt.clean(earlier).take(6_000))
+                        }
+                    }
+                    run.who = "G0DM0D3"
+                    run.status = "G0DM0D3 is instructing its two models"
+                    val wr = com.arin.selffix.Worker.runDetailed(app, task, "G0DM0D3", tab = run.chat) { w, s -> run.who = w; run.status = s }
+                    run.status = null
+                    answer = if (wr.ok) wr.text else "G0DM0D3 couldn't complete this: ${wr.summary()}"
+                } else while (true) {
                     // ARIN-PROTECTED: the AI helper guides the model from start to end — a plan before the first step, and
                     // after every step's result the next move (every error is solved one by one: the model asks, the helper
                     // gives the solution). Only the model writes to the person.
@@ -3976,8 +4007,8 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                                 (if (godmodeGateway) "[G0DM0D3 RESULT (correction ${(workerAsks - 1).coerceAtLeast(0)} of ${GODMODE_MAX_CORRECTIONS}). " +
                                     "Check it point by point against the person's request. If anything is missing, wrong or different, send it back with " +
                                     "<ask_worker>CORRECTION: each problem and exactly what to change</ask_worker>" +
-                                    (if (workerAsks > GODMODE_MAX_CORRECTIONS) " — no corrections are left, so fix the remaining problems yourself" else "") +
-                                    ". When it fully matches, YOU add it to the source code or files with Arin's tools, then answer the person.]\n" else "") +
+                                    (if (workerAsks > GODMODE_MAX_CORRECTIONS) " — no corrections are left: do not fix it yourself, tell the person exactly what is still wrong" else "") +
+                                    ". When it fully matches, apply it exactly as delivered with Arin's tools, check the source code against the request, then answer the person.]\n" else "") +
                                 "[WORKER RESULT from $who (Middle-model output: unverified until checked against the source or a command) — inspect it. If it's right, answer the person and write " +
                                 "${com.arin.selffix.Worker.RESULT_TAG} where its output should appear (don't copy it). If it's wrong, send directions " +
                                 "in another <ask_worker>.]\n" + result.take(16_000) })
@@ -4174,8 +4205,8 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                             run.status = "G0DM0D3 returned its result; $bossName is checking it against your request"
                             turns += Turn(false, full)
                             turns += Turn(true, "[G0DM0D3 result — check it point by point against the person's request. If anything is missing, wrong or different, send it back with " +
-                                "<ask_worker>CORRECTION: each problem and exactly what to change</ask_worker>. When it fully matches, add it to the source code or files " +
-                                "yourself with Arin's tools, then answer the person:]\n$managed\n\nPreserve uncertainty and do not claim actions were run unless Arin actually ran them.")
+                                "<ask_worker>CORRECTION: each problem and exactly what to change</ask_worker>. When it fully matches, apply it exactly as delivered with " +
+                                "Arin's tools, check the source code against the request, then answer the person:]\n$managed\n\nPreserve uncertainty and do not claim actions were run unless Arin actually ran them.")
                             run.liveText = ""
                             continue
                         }
@@ -4271,7 +4302,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                             "\n\n⚠️ **Stopped:** ${failure!!.take(300)}",
                         thinking = thinking.toString(),
                         thoughtSeconds = seconds,
-                        by = com.arin.selffix.Worker.nice(m),
+                        by = if (godmodeGateway && operatingMode == com.arin.selffix.GodmodeMode.STANDALONE) "G0DM0D3" else com.arin.selffix.Worker.nice(m),
                         sources = sources,
                         commands = ran.toList(),
                         media = foundMedia.toList(),
@@ -4284,7 +4315,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                         text = shown.ifBlank { if (ran.isNotEmpty()) "Ran ${ran.size} command${if (ran.size == 1) "" else "s"}." else "(Stopped)" },
                         thinking = thinking.toString(),
                         thoughtSeconds = seconds,
-                        by = com.arin.selffix.Worker.nice(m),
+                        by = if (godmodeGateway && operatingMode == com.arin.selffix.GodmodeMode.STANDALONE) "G0DM0D3" else com.arin.selffix.Worker.nice(m),
                         sources = sources,
                         commands = ran.toList(),
                         media = foundMedia.toList(),

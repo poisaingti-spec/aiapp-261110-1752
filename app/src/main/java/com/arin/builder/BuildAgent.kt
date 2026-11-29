@@ -1310,7 +1310,7 @@ class BuildAgent(
         val effort = if (req.effort == Effort.AUTO) Effort.HIGH else req.effort
         val system = (if (imported) ProjectTemplate.importedSystemPrompt else ProjectTemplate.systemPrompt(packageName)) +
             ProjectTemplate.webInstructions +
-            (if (context != null && !com.arin.selffix.GodmodeRouting.routesThroughGodmode(context)) "\n\n" + com.arin.selffix.ClaudeHelper.instructions(context, helperTab) else "")
+            (if (context != null && !com.arin.selffix.Team.godmode(context)) "\n\n" + com.arin.selffix.ClaudeHelper.instructions(context, helperTab) else "")
         val cap = if (false) 3_000 else 8_000
         // Models that can't see get pictures and videos described for them.
         val (seenFiles, seenText) = if (context != null && attachments.isNotEmpty())
@@ -1342,9 +1342,12 @@ class BuildAgent(
         claudeAsks = 0
         // ARIN-PROTECTED: worker-mode — the worker writes; the boss (req.provider/model) only inspects (see [inspect]).
         // ARIN-PROTECTED: heavy-work-off-the-boss — in worker mode the workers write, then the helper; your model never writes.
-        val pool = if (workerOn()) workerTargets() + listOfNotNull(helperWriter()) else emptyList()
+        val pool = if (workerOn()) workerTargets() + moreHelperWriters() + listOfNotNull(helperWriter()) else emptyList()
         if (workerOn() && pool.isEmpty()) throw IllegalStateException("Worker mode is on, but no worker or helper can be reached " +
             "(check their keys or sign-in in Settings → Credit saver). Your main model doesn't write code in worker mode, to save its credit.")
+        if (!workerOn() && context?.let { com.arin.selffix.Team.godmode(it) } == true) throw IllegalStateException(
+            "G0DM0D3's two models do all the coding: set up a middle model and a helper in Settings → Worker Mode (or download two offline " +
+                "models). Your main model only directs, inspects, checks the source code and builds.")
         // ARIN-PROTECTED: owner-words-only-to-main — workers get the main model's brief, never the owner's text or files.
         val toWorkers = pool.isNotEmpty()
         val working = mutableListOf(
@@ -1366,9 +1369,9 @@ class BuildAgent(
                     if (target.worker) {
                         kotlinx.coroutines.flow.flow {
                             val delegatedTask = working.joinToString("\n\n") { it.text }
-                            val middle = com.arin.selffix.GodmodeMiddle.run(
+                            val middle = com.arin.selffix.keepOfflineModel(context!!) { com.arin.selffix.GodmodeMiddle.run(
                                 context!!, delegatedTask, bossName(), "$buildTab|build:$memKey", ownerTexts(),
-                            ) { who, status -> step(BuildEvent.Kind.THINKING, status.take(220)) }
+                            ) { who, status -> step(BuildEvent.Kind.THINKING, status.take(220)) } }
                             if (middle.verdict.kind.refusal) {
                                 val refusal = middle.attempts.lastOrNull()?.raw.orEmpty().ifBlank { middle.verdict.reason }
                                 emit(refusal)
@@ -1496,7 +1499,7 @@ class BuildAgent(
             if (steps >= MAX_WEB_STEPS || reply.contains("=== FILE:")) return reply
             val search = WebTools.searchTag.find(reply)?.groupValues?.get(1)?.trim()
             val fetch = WebTools.fetchTag.find(reply)?.groupValues?.get(1)?.trim()
-            val claudeQ = if (context != null && !com.arin.selffix.GodmodeRouting.routesThroughGodmode(context) && !target.worker && com.arin.selffix.ClaudeHelper.enabled(context, helperTab) && claudeAsks < com.arin.selffix.ClaudeHelper.maxAsks(context)) com.arin.selffix.ClaudeHelper.question(reply) else null
+            val claudeQ = if (context != null && !com.arin.selffix.Team.godmode(context) && !target.worker && com.arin.selffix.ClaudeHelper.enabled(context, helperTab) && claudeAsks < com.arin.selffix.ClaudeHelper.maxAsks(context)) com.arin.selffix.ClaudeHelper.question(reply) else null
             val result = when {
                 claudeQ != null -> {
                     claudeAsks++
@@ -1535,6 +1538,7 @@ class BuildAgent(
 
     private fun workerOn(): Boolean {
         val ctx = context ?: return false
+        if (!com.arin.selffix.Team.on(ctx)) return false
         return com.arin.selffix.CreditSaver.workers(ctx).isNotEmpty() ||
             runCatching { com.arin.llm.LocalModel.downloaded(ctx).size >= 2 }.getOrDefault(false)
     }
@@ -1564,6 +1568,21 @@ class BuildAgent(
         return Target(r.provider, r.key, r.model, r.endpoint, "helper " + r.model, com.arin.selffix.CreditSaver.Worker("helper", r.model))
     }
 
+    /** The extra helpers (Settings → Worker Mode) as writers, tried before the main helper. */
+    private suspend fun moreHelperWriters(): List<Target> {
+        val ctx = context ?: return emptyList()
+        // The phone runs one offline model at a time: extra offline helpers join only when no other offline model is used.
+        var offlineTaken = com.arin.selffix.ClaudeHelper.helper(ctx).kind == "offline" ||
+            com.arin.selffix.CreditSaver.workers(ctx).any { it.apiId == "offline" }
+        return com.arin.selffix.ClaudeHelper.extraHelpers(ctx).mapIndexedNotNull { i, h ->
+            if (h.kind == "offline" && offlineTaken) return@mapIndexedNotNull null
+            if (h.kind == "offline") offlineTaken = true
+            com.arin.selffix.ClaudeHelper.asWriter(ctx, h)?.let { r ->
+                Target(r.provider, r.key, r.model, r.endpoint, "helper " + r.model, com.arin.selffix.CreditSaver.Worker("helper${i + 2}", r.model))
+            }
+        }
+    }
+
     /** The worker's own instructions: it works for your model, writes ALL the code, and asks the helper when stuck. */
     private fun workerSystem(base: String): String {
         val helper = context?.let { com.arin.selffix.ClaudeHelper.helper(it).label } ?: "the helper"
@@ -1583,7 +1602,7 @@ class BuildAgent(
         fun sig() = pendingFiles.keys.sorted().joinToString { it + ":" + files[it].hashCode() }.hashCode()
         if (sig() == approvedSig) return notes // already approved as it is
         // With G0DM0D3 as manager, your model may send the work back up to GODMODE_FIX_ROUNDS times, then checks once more.
-        val godmode = context?.let { com.arin.selffix.GodmodeRouting.routesThroughGodmode(it) } == true
+        val godmode = context?.let { com.arin.selffix.Team.godmode(it) } == true
         val fixRounds = if (godmode) GODMODE_FIX_ROUNDS else 1
         for (round in 1..(if (godmode) fixRounds + 1 else fixRounds)) {
             val summary = buildString {
@@ -2242,7 +2261,7 @@ class BuildAgent(
         // ARIN-PROTECTED: credit-saver — 1) a fix that worked before for this exact error (no AI at all); 2) Claude
         // researches and returns the patch (code-only), so your model reads a short answer instead of web pages.
         // Your model stays the boss: it makes the change. If Claude can't help, your model researches as before.
-        if (com.arin.selffix.CreditSaver.on(context) && !workerOn() && context?.let { com.arin.selffix.GodmodeRouting.routesThroughGodmode(it) } != true) {
+        if (com.arin.selffix.CreditSaver.on(context) && !workerOn() && context?.let { com.arin.selffix.Team.godmode(it) } != true) {
             val ctx = context!!
             // strict-tab-scope: a remembered fix holds this build's code, so it is reused only by this same build tab.
             val sig = buildTab + "|" + com.arin.selffix.CreditSaver.signature(errors).ifBlank { realErrorLine(errors).take(160) }
@@ -2271,7 +2290,7 @@ class BuildAgent(
         if (seen >= 2) web += "\n\nThis same error has come back $seen times: use a clearly different approach this time."
         // ARIN-PROTECTED: with the AI helper on, every build error is solved one by one with its help (the model asks,
         // the helper gives the solution, the model makes the fix). With it off, the model works alone.
-        if (context != null && helperDown == null && !workerOn() && !com.arin.selffix.GodmodeRouting.routesThroughGodmode(context) && helperOn() && com.arin.selffix.ClaudeHelper.route(context, helperTab) != null) {
+        if (context != null && helperDown == null && !workerOn() && !com.arin.selffix.Team.godmode(context) && helperOn() && com.arin.selffix.ClaudeHelper.route(context, helperTab) != null) {
             step(BuildEvent.Kind.THINKING, "Asking ${com.arin.selffix.ClaudeHelper.helper(context).name} for the solution to this error")
             val answer = com.arin.selffix.ClaudeHelper.ask(
                 context = context,
@@ -2346,7 +2365,7 @@ class BuildAgent(
     /** The model wrote the code; the AI helper reviews it, and the model fixes what the helper found. */
     private suspend fun helperReview() {
         val ctx = context ?: return
-        if (com.arin.selffix.GodmodeRouting.routesThroughGodmode(ctx)) return
+        if (com.arin.selffix.Team.godmode(ctx)) return
         val changed = pendingFiles.keys.filter { files[it] != null }.take(20)
         val code = changed.joinToString("\n\n") { p -> "=== $p ===\n" + files[p].orEmpty().take(6_000) }.take(40_000)
         step(BuildEvent.Kind.THINKING, "Asking the AI helper to review the code")

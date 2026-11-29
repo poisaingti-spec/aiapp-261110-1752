@@ -458,7 +458,7 @@ object Prompt {
         } else append("Arin can update its own code with <update_arin>…</update_arin>; full rules are given when the person asks to change Arin.\n\n")
         // Any model can call Claude for help; errors are always researched on the internet first (protected rules).
         // In G0DM0D3 modes, the helper is only addressed by G0DM0D3; never instruct DeepSeek to contact it directly.
-        if (!runCatching { com.arin.selffix.GodmodeRouting.routesThroughGodmode(com.arin.ArinApp.instance) }.getOrDefault(false)) {
+        if (!runCatching { com.arin.selffix.Team.godmode(com.arin.ArinApp.instance) }.getOrDefault(false)) {
             append(runCatching { com.arin.selffix.ClaudeHelper.instructions(com.arin.ArinApp.instance) }.getOrDefault("")) // ARIN-PROTECTED: ai-helper
         }
         append(runCatching { com.arin.selffix.Worker.instructions(com.arin.ArinApp.instance) }.getOrDefault("")) // ARIN-PROTECTED: worker-mode
