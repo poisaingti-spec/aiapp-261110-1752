@@ -3512,7 +3512,12 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                     run.status = "G0DM0D3 is instructing its two models"
                     val wr = com.arin.selffix.Worker.runDetailed(app, task, "G0DM0D3", tab = run.chat) { w, s -> run.who = w; run.status = s }
                     run.status = null
-                    answer = if (wr.ok) wr.text else "G0DM0D3 couldn't complete this: ${wr.summary()}"
+                    answer = if (wr.ok) wr.text else if (wr.attempts.isEmpty()) {
+                        val ready = com.arin.selffix.Worker.teamReady(app)
+                        "G0DM0D3 couldn't start: it needs at least **two** models in its team (or two downloaded offline models).\n\n" +
+                            "**Ready now (${ready.size}):** " + (if (ready.isEmpty()) "none" else ready.joinToString("; ")) + "\n\n" +
+                            "Add one more in Settings → Worker Mode: **+ Add worker** (a middle model) or **+ Add helper**."
+                    } else "G0DM0D3 couldn't complete this: ${wr.summary()}"
                 } else while (true) {
                     // ARIN-PROTECTED: the AI helper guides the model from start to end — a plan before the first step, and
                     // after every step's result the next move (every error is solved one by one: the model asks, the helper

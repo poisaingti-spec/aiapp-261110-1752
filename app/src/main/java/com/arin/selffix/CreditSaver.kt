@@ -384,6 +384,23 @@ private fun WorkerModeUi(vm: com.arin.chat.ChatViewModel) {
     androidx.compose.material3.OutlinedTextField(hp.model, { v -> hp = hp.copy(model = v.trim()); vm.setHelper(hp) },
         label = { androidx.compose.material3.Text("Helper model (blank = its default)") }, singleLine = true)
     MoreHelpersUi(vm, choices)
+    // How many models G0DM0D3 can use right now (it needs at least two).
+    var teamTick by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(0) }
+    var ready by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf<List<String>?>(null) }
+    androidx.compose.runtime.LaunchedEffect(list, hp, teamTick) {
+        ready = runCatching { withContext(Dispatchers.IO) { Worker.teamReady(c) } }.getOrDefault(emptyList())
+    }
+    val offlineCount = com.arin.llm.LocalModel.downloaded(c).size
+    ready?.let { r ->
+        val enough = r.size >= 2 || offlineCount >= 2
+        androidx.compose.material3.Text(
+            (if (enough) "✅ G0DM0D3 team ready: " else "⚠️ G0DM0D3 needs at least 2 models — ready now: ") + "${r.size}" +
+                (if (r.isEmpty()) "" else " (" + r.joinToString("; ") + ")") +
+                (if (!enough) ". Add a middle model with + Add worker, or another helper with + Add helper." else ""),
+            style = small, color = if (enough) dim else androidx.compose.material3.MaterialTheme.colorScheme.error,
+        )
+        androidx.compose.material3.TextButton({ teamTick++ }) { androidx.compose.material3.Text("Check team again") }
+    }
     val used = CreditSaver.freePoolUsed(c)
     if (used > 0 || vm.savedApis.any { it.baseUrl.contains("experientiallabs") })
         androidx.compose.material3.Text("Experiential Labs free pool today: ${"%,d".format(used)} / 1,000,000 tokens (resets 5:30 AM India time). " +

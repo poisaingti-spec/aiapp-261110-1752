@@ -127,6 +127,25 @@ object Worker {
             }
     }
 
+    /**
+     * The models G0DM0D3 can use now, by name (middle models, then helpers that can be reached), without loading any
+     * offline model. G0DM0D3 needs at least two (or two downloaded offline models).
+     */
+    suspend fun teamReady(c: Context): List<String> {
+        if (!Team.on(c)) return emptyList()
+        val apis = com.arin.data.Settings(c).savedApis
+        val middle = CreditSaver.workers(c).filterNot { it.apiId == "godmode" }.map { w ->
+            when (w.apiId) {
+                "offline" -> "Offline model"
+                else -> (apis.firstOrNull { it.slotId == w.apiId }?.name ?: BUILT_IN.firstOrNull { it.first == w.apiId }?.second ?: w.apiId) +
+                    (w.model.takeIf { it.isNotBlank() }?.let { " ($it)" } ?: "")
+            } + " — middle model"
+        }
+        val helpers = ClaudeHelper.helpers(c).filter { h -> runCatching { ClaudeHelper.route(c, null, h) }.getOrNull() != null }
+            .map { it.label + " — helper" }
+        return (middle + helpers).distinct()
+    }
+
     internal suspend fun godmodeTargets(c: Context): List<Target> {
         if (!Team.on(c)) return emptyList()
         val configuredMiddle = CreditSaver.workers(c).filterNot { it.apiId == "godmode" }
@@ -164,13 +183,21 @@ object Worker {
         onStatus(who, "G0DM0D3 assigned a filtered task to $who")
         val out = StringBuilder()
         var error: Throwable? = null
-        runCatching {
-            com.arin.llm.Llm.stream(
-                target.provider, target.key, target.model, system,
-                listOf(Turn(true, task)), maxTokens = maxTokens,
-                endpoint = target.endpoint, conv = "godmode:$scope:${target.w.apiId}:${target.model}",
-            ).collect { d -> if (d is Delta.Text) out.append(d.text) }
-        }.onFailure { if (it is CancellationException) throw it else error = it }
+        // Thinking models (DeepSeek and others) can spend a small budget on hidden reasoning and send no answer, so
+        // ask for little reasoning (as for the main model); if the answer is still empty, ask once more with more room.
+        for (budget in listOf(maxTokens, maxTokens * 3)) {
+            out.clear()
+            error = null
+            runCatching {
+                com.arin.llm.Llm.stream(
+                    target.provider, target.key, target.model, system,
+                    listOf(Turn(true, task)), maxTokens = budget,
+                    endpoint = target.endpoint, conv = "godmode:$scope:${target.w.apiId}:${target.model}", boss = true,
+                ).collect { d -> if (d is Delta.Text) out.append(d.text) }
+            }.onFailure { if (it is CancellationException) throw it else error = it }
+            if (out.isNotBlank() || error != null) break
+            onStatus(who, "$who sent an empty answer; G0DM0D3 is asking again with more room")
+        }
         val text = out.toString().trim()
         val verdict = Outcome.classify(text, task, if (text.isBlank()) error else null, expectsCode = Regex("(?i)\\b(code|kotlin|implement|build|fix|patch)\\b").containsMatchIn(task.take(2500)))
         val attempt = Attempt(who, target.provider.name, target.model, verdict, text.take(4_000))
@@ -196,7 +223,7 @@ object Worker {
         /** For the main model when no worker did it: who answered what (from the real answers only). */
         fun summary(): String = attempts.filterNot { it.verdict.kind.ok }.joinToString("; ") {
             "${it.who}: ${it.verdict.kind.name}" + (if (it.verdict.reason.isNotBlank()) " (\"${it.verdict.reason.take(160)}\")" else "")
-        }.ifBlank { "no worker is set up or reachable" }
+        }.ifBlank { verdict.reason.ifBlank { "no worker is set up or reachable" } }
     }
 
     /** [run] for a project: the relevant [requirements] of [project] go with the brief. */
