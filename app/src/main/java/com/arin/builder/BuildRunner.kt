@@ -47,6 +47,10 @@ class BuildSession(val id: String) {
 
     /** Directions the person sent while the build runs; the agent reads them at its next step. */
     val steering = java.util.concurrent.ConcurrentLinkedQueue<String>()
+    /** The tab that started this build ("chat:<id>"), or "" for the Build tab: its app history is kept per this tab. */
+    @Volatile var ownerTab: String = ""
+    /** Set the moment Stop is tapped: the build halts at its very next step, model output chunk or GitHub request. */
+    @Volatile var stopRequested: Boolean = false
 
     /** Steers the running build: shown in its steps, followed at the agent's next step. */
     fun steer(text: String) {
@@ -202,6 +206,16 @@ object BuildRunner {
         current = s
         prefs(context).edit().putString("current", id).apply()
         return true
+    }
+
+    /**
+     * ARIN-PROTECTED: build-tab-shows-running — when the Build tab opens on an empty, idle session, show a running build
+     * instead (if one is running), so a build started from a chat still shows its live progress here. Only changes which
+     * session is displayed — each build keeps its own session, timeline, working directory and tab isolation.
+     */
+    fun showRunningIfIdle(context: Context) {
+        if (current.running || current.timeline.isNotEmpty() || current.project != null) return
+        sessions.values.firstOrNull { it.running }?.let { open(context, it.id) }
     }
 
     /** Forgets an idle session's in-memory copy (it's saved on disk) so sessions don't pile up. */

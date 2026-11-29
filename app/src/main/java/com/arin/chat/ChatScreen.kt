@@ -4,6 +4,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -97,6 +98,7 @@ fun ChatScreen(
     onOpenClaudeCode: () -> Unit = {},
     onOpenMovieMaker: () -> Unit = {},
     onOpenSecurity: () -> Unit = {},
+    onOpenWebAi: () -> Unit = {},
     onOpenArinUpdate: () -> Unit = {},
     startVoice: Boolean = false,
     onVoiceStarted: () -> Unit = {},
@@ -147,6 +149,8 @@ fun ChatScreen(
         if (startVoice) { onVoiceStarted(); openVoice() }
     }
     if (voiceOpen) com.arin.voice.VoiceMode(vm, onClose = { voiceOpen = false })
+    // web-ask: the main model asked one of the owner's Web AI sites; the owner sends it and brings the answer back.
+    com.arin.webai.WebAsk.pending[vm.chatKey()]?.let { p -> com.arin.webai.WebAskSheet(p) }
 
     LaunchedEffect(vm.sharedText) {
         val shared = vm.sharedText ?: return@LaunchedEffect
@@ -230,6 +234,7 @@ fun ChatScreen(
                 onClaudeCode = { scope.launch { drawer.close() }; onOpenClaudeCode() },
                 onMovieMaker = { scope.launch { drawer.close() }; onOpenMovieMaker() },
                 onSecurity = { scope.launch { drawer.close() }; onOpenSecurity() },
+                onWebAi = { scope.launch { drawer.close() }; onOpenWebAi() },
                 onArinUpdate = { scope.launch { drawer.close() }; onOpenArinUpdate() },
             )
         },
@@ -245,6 +250,8 @@ fun ChatScreen(
                         onNew = { vm.newChat(vm.chatProject.takeIf { vm.messages.isEmpty() }); input = "" },
                         onProject = onOpenProject,
                     )
+                    // All modes deliberately reuse this same ChatScreen: composer, attachments, tools, history and menus stay available.
+                    GodmodeModePicker(vm)
                     // Real usage, at the top (away from the message box).
                     Box(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 2.dp)) { com.arin.claudecode.UsageBar(vm) }
                 }
@@ -290,6 +297,32 @@ fun ChatScreen(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun GodmodeModePicker(vm: ChatViewModel) {
+    val modes = com.arin.selffix.GodmodeMode.entries
+    Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 2.dp)) {
+        Row(
+            Modifier.fillMaxWidth().horizontalScroll(androidx.compose.foundation.rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            modes.forEach { mode ->
+                AssistChip(
+                    onClick = { vm.selectGodmodeMode(mode) },
+                    label = { Text((if (vm.godmodeMode == mode) "✓ " else "") + mode.label, maxLines = 1) },
+                )
+            }
+        }
+        Text(
+            vm.godmodeMode.subtitle + " · Main model: ${vm.modelLabel()} (any model). G0DM0D3 manages the middle model and helper; the main model checks their work.",
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+        )
     }
 }
 
@@ -692,6 +725,21 @@ private fun Composer(
                     androidx.compose.material3.TextButton(onClick = { vm.sendSteerNow() }) { Text("Send now") }
                     androidx.compose.material3.TextButton(onClick = { vm.removeSteer(i) }) { Text("✕") }
                 }
+            }
+        }
+        // Directions for this chat's running build (sent while the chat was replying): pinned at once.
+        vm.buildDirectionsHere().forEach { note ->
+            Surface(
+                color = MaterialTheme.colorScheme.tertiaryContainer,
+                shape = MaterialTheme.shapes.small,
+                modifier = Modifier.padding(bottom = 6.dp),
+            ) {
+                Text(
+                    "↪ Sent to the build — it follows this at its next step: $note",
+                    style = MaterialTheme.typography.labelMedium,
+                    maxLines = 3,
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                )
             }
         }
         vm.readingFile?.let { name ->

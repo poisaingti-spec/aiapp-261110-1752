@@ -315,27 +315,31 @@ private fun WorkerModeUi(vm: com.arin.chat.ChatViewModel) {
     val small = androidx.compose.material3.MaterialTheme.typography.bodySmall
     val dim = androidx.compose.material3.MaterialTheme.colorScheme.onSurfaceVariant
     fun save(l: List<CreditSaver.Worker>) { list = l; CreditSaver.setWorkers(c, l) }
-    fun name(w: CreditSaver.Worker) = if (w.apiId == "offline") "Offline model" else
-        (vm.savedApis.firstOrNull { it.slotId == w.apiId }?.name ?: Worker.BUILT_IN.firstOrNull { it.first == w.apiId }?.second ?: "(removed API)") +
+    fun name(w: CreditSaver.Worker) = when (w.apiId) {
+        "offline" -> "Offline model"
+        "godmode" -> "G0DM0D3 manager (legacy entry; not a model)"
+        else -> (vm.savedApis.firstOrNull { it.slotId == w.apiId }?.name ?: Worker.BUILT_IN.firstOrNull { it.first == w.apiId }?.second ?: "(removed API)") +
             " · " + w.model.ifBlank { "default model" }
+    }
     androidx.compose.material3.HorizontalDivider()
     androidx.compose.foundation.layout.Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
         androidx.compose.foundation.layout.Column(androidx.compose.ui.Modifier.weight(1f)) {
-            androidx.compose.material3.Text("Worker mode (experiment)")
-            androidx.compose.material3.Text("Your model stays the boss: it gives directions, inspects and approves. A worker writes " +
-                "the code, the commands and the research summaries, with the helper's help — in every tab (chats, REA, Rebuild, " +
-                "Build, Arin Update). The worker and helper never see your chat, files or results; Arin runs the commands and " +
-                "shortens the results for your model. Off = the previous method.", style = small, color = dim)
+            androidx.compose.material3.Text("Configure G0DM0D3 middle-model pool")
+            androidx.compose.material3.Text("Your main model (any model you choose) is the boss and only it receives your original message and chat history. G0DM0D3 is the " +
+                "manager between the main model and the configured middle/helper models: it assigns tasks, compares responses, evaluates " +
+                "quality and synthesises results. Middle/helper models receive only G0DM0D3-filtered task briefs, never the original chat. " +
+                "Add at least one middle model and select a helper, or download two GGUF models for offline use. The switch below controls " +
+                "the legacy worker-mode settings panel; saved models remain available to G0DM0D3 when it is off.", style = small, color = dim)
         }
         androidx.compose.material3.Switch(on, { on = it; CreditSaver.setWorkerMode(c, it) })
     }
     if (!on) return
-    // 1. Main model (the boss): the model picked in each tab.
-    androidx.compose.material3.Text("1 · Main model (boss) — inspects and directs. Each tab keeps its own; this one is for the tab you came from:", style = small)
+    // 1. Main model (the boss): any model; it is the private-input gateway for all three modes.
+    androidx.compose.material3.Text("1 · Main model — choose any model. It alone receives your request, prepares task briefs for G0DM0D3, checks the result and adds it to the source:", style = small)
     com.arin.selffix.ModelSwitcher(vm)
-    // 2. Middle model (the worker).
-    androidx.compose.material3.Text("2 · Middle model (worker) — writes the code and fixes. Tried in this order (if one refuses, the next one gets the task):", style = small)
-    if (list.isEmpty()) androidx.compose.material3.Text("None yet — tap + Add worker and pick any model: Claude, ChatGPT, Gemini, Free, offline or any of your APIs.", style = small, color = dim)
+    // 2. Middle models are contacted only by G0DM0D3.
+    androidx.compose.material3.Text("2 · Middle models — G0DM0D3 assigns tasks, receives their responses and evaluates them. Add at least one middle model; the helper selected below can provide the independent review.", style = small)
+    if (list.isEmpty()) androidx.compose.material3.Text("None yet — tap + Add worker and choose Claude, ChatGPT, Gemini, Free, offline or a saved API.", style = small, color = dim)
     list.forEachIndexed { i, w ->
         androidx.compose.foundation.layout.Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
             androidx.compose.material3.Text("${i + 1}. " + name(w), style = small, modifier = androidx.compose.ui.Modifier.weight(1f))
@@ -344,8 +348,8 @@ private fun WorkerModeUi(vm: com.arin.chat.ChatViewModel) {
         }
     }
     androidx.compose.material3.TextButton({ adding = true }) { androidx.compose.material3.Text("+ Add worker") }
-    // 3. Helper (helps the worker; also the boss when it asks).
-    androidx.compose.material3.Text("3 · Helper — helps the worker with hard parts and errors:", style = small)
+    // 3. Helper is selected separately and is also contacted only by G0DM0D3.
+    androidx.compose.material3.Text("3 · Helper — G0DM0D3 can assign independent review and verification tasks to this model. It never receives your original chat:", style = small)
     var hp by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(ClaudeHelper.helper(c)) }
     val choices = listOf(ClaudeHelper.Helper("claude") to "Claude (login or key)", ClaudeHelper.Helper("chatgpt") to "ChatGPT", ClaudeHelper.Helper("gemini") to "Gemini",
         ClaudeHelper.Helper("free") to "Free models", ClaudeHelper.Helper("offline") to "Offline model (on the phone)") +
@@ -383,7 +387,10 @@ private fun WorkerModeUi(vm: com.arin.chat.ChatViewModel) {
                             androidx.compose.material3.Text(n, style = small)
                         }
                     }
-                    if (api != "offline") {
+                    if (api == "godmode") {
+                        androidx.compose.material3.Text("G0DM0D3 is the manager, not a worker model. It is already active in the three mode selector. Remove this legacy entry and add an actual middle model instead.", style = small, color = dim)
+                    }
+                    if (api != "offline" && api != "godmode") {
                         val savedApi = vm.savedApis.firstOrNull { it.slotId == api }
                         val kind = if (savedApi != null) "custom" else api
                         var list by androidx.compose.runtime.remember(api) { androidx.compose.runtime.mutableStateOf<List<com.arin.llm.ModelOption>?>(null) }
@@ -394,7 +401,7 @@ private fun WorkerModeUi(vm: com.arin.chat.ChatViewModel) {
                     }
                 }
             },
-            confirmButton = { androidx.compose.material3.TextButton({ save(list + CreditSaver.Worker(api, if (api == "offline") "offline" else model)); adding = false }) { androidx.compose.material3.Text("Add") } },
+            confirmButton = { androidx.compose.material3.TextButton({ save(list + CreditSaver.Worker(api, when (api) { "offline" -> "offline"; "godmode" -> "auto"; else -> model })); adding = false }) { androidx.compose.material3.Text("Add") } },
             dismissButton = { androidx.compose.material3.TextButton({ adding = false }) { androidx.compose.material3.Text("Cancel") } },
         )
     }

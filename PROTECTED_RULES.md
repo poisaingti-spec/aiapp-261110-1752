@@ -337,3 +337,38 @@ told they are there.
 - project-map: one current map per project id; only changed files are re-read, deleted files drop out, each map records its source version.
 - project-map-in-chat: when a chat has a project folder, the worker (and the helper, when asked) gets only the related files from the map; investigate-first tasks must cite mapped files as evidence; a plan with review gets one independent helper review.
 - project-map-in-build: Arin-side only (the build worker still never sees the project): a fixed piece that removes a class/function other files use is rejected.
+- 1.26.1: a chat reply's task record is saved in the background (not awaited), so the reply reaches the chat first and a build it starts keeps its live progress message (1.25.0 regression fixed; nothing removed).
+- 1.26.2 build-tab-shows-running: opening an empty Build tab displays a build already running (e.g. started from a chat); display only, each build keeps its own session and tab isolation.
+- 1.26.3: typing in a chat while its build runs always steers that build (also while the chat's model is replying); every build's model conversations are keyed by its own tab (no sharing between two builds of the same app).
+- 1.26.3 (cont.): a chat's model sees only its own build — build failure notes are kept per chat, build links come only from that chat's own build (never the Build tab's or the open chat's), and remembered build fixes and build project maps are reused only within the same build tab.
+
+## 1.27.0
+- instant-stop: Stop flags the build at the tap (it halts at its next step, model output chunk or GitHub request), cancels that build's GitHub requests in flight, and never retries after Stop; other tabs' builds keep running.
+- per-tab app history: an app's saved history (requirements, errors tried, commits, rollback) belongs to the tab that built it ("chat:<id>|<app>" or the Build tab session); the older shared history moves once to the first tab that opens it.
+
+## 1.28.0
+- github-first: GitHub is the first choice; Auto / "Let Arin decide" always means GitHub; the phone is used only when picked; with no GitHub token you're asked to sign in instead of a silent phone build.
+- ask-where-after-coding: every new coding round is written first, explained with suggestions, then you're asked where to build (a place you named is shown first); typing a place after the code is written builds that code (no rewrite).
+- test-before-handover unchanged: a phone-only build gives no APK; it now says why GitHub wasn't used and offers "On GitHub" to build and run the emulator test (nothing starts by itself).
+
+## 1.29.0
+- phone-test: choosing "On this phone" runs the same open-and-tap test on the owner's phone via Wireless debugging (adb in Arin's Linux, this phone only); the APK is handed over only when it passes. Off Developer options / Wireless debugging / Wi-Fi / not paired → a step-by-step reminder (and a pairing notification) instead. GitHub stays the first choice; test-before-handover unchanged for every other case.
+
+## 1.30.0
+- keyless-base-url: Settings → Custom API → "Add by base URL only (no API key)": a service is added with just its base URL; "List all models" reads every model from the service's own list (searchable), with or without a key; a keyless Custom API is never blocked for a missing key and sends no Authorization header.
+
+## 1.30.1
+- no-callback-crash: a model service's error while streaming (seen on Android 17: 'The service is having trouble' → SIGABRT) can no longer escape OkHttp's callback; every problem ends the reply with a readable error; an error reply is read at most 64 KB / 3 s (never waited on to its end). Same in builds. Tested by StreamErrorTest.
+
+## 1.31.0
+- instant-reply-stop: Stop on a chat reply posts the reply so far as "⏹ Stopped by you" and frees the chat at the tap; the reply's job winds down behind without posting again or touching a newer reply.
+- tab-process-stop: every Linux command is registered under its tab; Stop (chat reply or build) kills that tab's commands and everything they started (Gradle, Java, npm…), other tabs untouched.
+- Directions sent to a running build while the chat is replying are pinned above the message box at once, until the build picks them up.
+- 1.31.1 safe-service-stop: the background service never stops under a newer start request (stopSelf(startId), and not at all if work started again) — fixes an app crash when a reply ended or was stopped and another started right away (found by InstantStopTest).
+
+## 1.32.0
+- web-ai: Web AI tab — AI websites the owner adds and uses inside Arin; each site its own sign-in storage; Arin's models never read, drive or send on these pages, and nothing from them enters chats, memory or builds. 📎 gives any file to the site's own upload or pastes it into the chat box, else inserts the file's text (split into labelled parts); nothing is sent until the owner taps the site's send button; a site's paid-only limits are never worked around.
+
+## 1.32.1
+- web-ai (kept): sites open only inside Arin — links that try to open Chrome, and pop-up/sign-in windows, load in Arin; Desktop/Mobile view per site. 📎 takes one or several files of any type: each is given to the site as a file (its own upload if that takes the type, else pasted/dropped into the chat box) and Arin checks it shows in the chat box; if the site can't take it, the file's text goes in instead. Downloads from the site (files, pictures it made, blob/data links with their real names) and long-press "Save picture" go to Download/Arin on the phone.
+- web-ask: the main model may ask one of the owner's Web AI sites (<ask_web site="…">…</ask_web>, at most twice per task). A sheet opens with the request typed in; the OWNER taps the site's send button and the OWNER taps "Use this answer" — Arin never sends on a site and reads the page only at that tap. Closing, swiping or Stop brings no answer back. Never used to get around a refusal or safety restriction. Each chat's request is its own.

@@ -73,6 +73,8 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
      * has its own, so several chats can think, code and run commands at the same time; switching chats doesn't stop them.
      */
     inner class Run(val chat: String, val chatTitle: String, val base: List<Message>) {
+        /** How often this reply asked a Web AI site (web-ask: at most twice). */
+        var webAsks = 0
         /** This task's own retry limits (never shared with another chat's run). */
         val retries = com.arin.terminal.RetryGuard()
         var liveText by mutableStateOf("")
@@ -90,6 +92,8 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
             set(v) { statusNow = v; if (v != null) com.arin.selffix.Activity.log("chat", v) }
         val liveCommands = mutableStateListOf<com.arin.data.CommandRun>()
         val steering = mutableStateListOf<String>()
+        /** Stop was tapped and the reply-so-far is already in the chat: the job only winds down behind. */
+        var shownStopped = false
         @Volatile var steerPending = false
         @Volatile var steerNow = false
         var job: Job? = null
@@ -174,7 +178,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
     /** Replies running now, by chat id (a temporary chat uses [TEMP_CHAT]). */
     val runs = androidx.compose.runtime.mutableStateMapOf<String, Run>()
 
-    private fun chatKey(): String = chatId ?: TEMP_CHAT
+    fun chatKey(): String = chatId ?: TEMP_CHAT
 
     // ---- Each chat's own working folder (survives restarts; one chat's `cd` never moves another chat) ----
     private val workDirs = java.util.concurrent.ConcurrentHashMap<String, String>()
@@ -216,6 +220,19 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
     val memories = mutableStateListOf<Memory>()
 
     // ---- Settings ----
+    var godmodeMode by mutableStateOf(com.arin.selffix.GodmodeModeStore.get(app))
+        private set
+
+    fun selectGodmodeMode(mode: com.arin.selffix.GodmodeMode) {
+        com.arin.selffix.GodmodeModeStore.set(getApplication(), mode)
+        godmodeMode = mode
+        notice = when (mode) {
+            com.arin.selffix.GodmodeMode.ARIN -> "Arin Mode: ${modelLabel()} leads; G0DM0D3 manages the middle model and helper, and ${modelLabel()} checks their work."
+            com.arin.selffix.GodmodeMode.STANDALONE -> "G0DM0D3 Mode: every request goes through G0DM0D3; ${modelLabel()} checks the result before using it."
+            com.arin.selffix.GodmodeMode.HYBRID -> "Hybrid Mode: ${modelLabel()} leads; G0DM0D3 manages the team for bigger tasks, and ${modelLabel()} checks their work."
+        }
+    }
+
     var provider by mutableStateOf(settings.provider)
         private set
     var models by mutableStateOf(DefaultModels.of(settings.provider))
@@ -1235,9 +1252,9 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
             }) to false
             "build_app" -> {
                 val problem = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
-                    startBuild(arg("name"), arg("description"), BuildTarget.BUILD_TAB)
+                    startBuild(arg("name"), arg("description"), BuildTarget.BUILD_TAB, writeFirst = true)
                 }
-                (problem ?: "The build started in Arin's Build tab (GitHub). Progress and the APK link show there.") to (problem != null)
+                (problem ?: "The code is being written in Arin's Build tab. Once it's written and explained, the owner is asked where to build it (GitHub first); the APK link shows there after the emulator test.") to (problem != null)
             }
             else -> "Unknown tool $name" to true
         }
@@ -1968,6 +1985,24 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun buildLinks() = getApplication<Application>().getSharedPreferences("chat_builds", android.content.Context.MODE_PRIVATE)
     private fun linkBuild(chat: String, project: String) = buildLinks().edit().putString(chat, project).apply()
+
+    /** Directions sent to a chat's running build while the chat was replying: pinned until the build picks them up. */
+    val buildDirections = mutableStateListOf<Pair<String, String>>()
+
+    /** This open chat's pinned build directions. */
+    fun buildDirectionsHere(): List<String> = chatId?.let { c -> buildDirections.filter { it.first == c }.map { it.second } } ?: emptyList()
+
+    /** The place a chat named for its build ("build on github"), shown first when it's asked where to build. Per chat. */
+    private val namedPlace = java.util.concurrent.ConcurrentHashMap<String, BuildTarget>()
+
+    private val GITHUB_FIRST = "GitHub comes first: every APK has to pass the emulator test on GitHub before you get it. Sign in with GitHub in " +
+        "Settings → GitHub (or tap \"On this phone\" — it only compiles there; the APK still needs GitHub's emulator test)."
+
+    /** strict-tab-scope: the build belongs to this chat — its app history is kept for this chat only. */
+    private fun markBuildOwner(session: com.arin.builder.BuildSession) {
+        if (chatId == null) persist()
+        chatId?.let { session.ownerTab = "chat:$it" }
+    }
     private fun linkedBuild(chat: String?): String? = chat?.let { buildLinks().getString(it, null) }
 
     /** What the last build of this chat's app left behind: shown above the message box with Resume / Restart. */
@@ -2013,8 +2048,9 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         val token = githubToken()
         when {
             token.isBlank() && project?.owner != com.arin.builder.BuildAgent.LOCAL_OWNER -> { notice = "Sign in with GitHub in Settings first."; return }
-            provider.needsKey && settings.key(provider).isBlank() -> { notice = "Add your ${provider.label} key in Settings."; return }
+            provider.keyMissing(settings.key(provider)) -> { notice = "Add your ${provider.label} key in Settings."; return }
         }
+        markBuildOwner(session)
         com.arin.builder.BuildService.start(
             app,
             com.arin.builder.BuildRequest(
@@ -2049,7 +2085,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         val app = getApplication<Application>()
         val project = chatBuildSession()?.project ?: return false
         if (project.owner == com.arin.builder.BuildAgent.LOCAL_OWNER || project.selfUpdate) return false
-        val mem = com.arin.builder.ProjectMemory.of(app, project.packageName)
+        val mem = com.arin.builder.ProjectMemory.of(app, "chat:${chatId.orEmpty()}|" + project.packageName)  // this chat's history only
         val (head, to) = mem.lastRollback() ?: return false
         if (to.isBlank()) return false
         messages += Message(fromUser = true, text = said)
@@ -2148,6 +2184,8 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         f.job = viewModelScope.launch {
             var last = ""
             while (true) {
+                // A pinned direction goes once the build has picked it up (or the build stopped).
+                f.chat?.let { c -> buildDirections.removeAll { it.first == c && (!session.running || it.second !in session.steering) } }
                 val text = buildProgressText(title, done = false, session)
                 if (text != last) {
                     last = text
@@ -2240,16 +2278,30 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
             val changed = result.message.removePrefix(com.arin.builder.BuildAgent.CODE_READY).split(',').filter { it.isNotBlank() }
             postToBuildChat(f.chat, Message(fromUser = false,
                 text = "✍️ **The code for ${project?.appName ?: "the app"} is written** (${changed.size} file${if (changed.size == 1) "" else "s"}).\n\n" +
-                    (if (result.explanation.isNotBlank()) result.explanation.trim() + "\n\n" else "") + "_Where should I build it?_",
+                    (if (result.explanation.isNotBlank()) result.explanation.trim() + "\n\n" else "") + "_Where should I build it?_" +
+                    (namedPlace.remove(f.chat ?: "")?.let { "_ You said " + when (it) { BuildTarget.PHONE -> "this phone"; BuildTarget.CODESPACE -> "a Codespace"; else -> "GitHub" } + " — tap it to confirm._" } ?: "") +
+                    "\n\n_Every APK is tested on GitHub's Android emulator before you get it, so GitHub is the first choice._",
                 pendingBuild = "where\u0000$sessionId"), progressId, steps)
             return
         }
         val name = project?.appName ?: "The app"
         val phoneOnly = project?.owner == com.arin.builder.BuildAgent.LOCAL_OWNER
+        if (result.success && phoneOnly && result.phoneApk == null && project?.selfUpdate != true) {
+            // test-before-handover: compiled on the phone, not tested — ask to build + test it on GitHub (nothing starts by itself).
+            postToBuildChat(f.chat, Message(fromUser = false, text = "🧪 **$name compiles on this phone, but you don't get the APK yet.**\n\n" +
+                "Every app must first be opened and tested — on GitHub's Android emulator, or on this phone with Wireless debugging. " +
+                result.message.substringAfter("Why GitHub wasn't used:", "").substringBefore("To test on this phone:").trim().let { if (it.isBlank()) "" else "\n\n**Why it was built on the phone:** $it" } +
+                result.message.substringAfter("To test on this phone:", "").trim().let { if (it.isBlank()) "" else "\n\n**To test on this phone:** $it" } +
+                (result.phoneSourceZip?.let { "\n\n- **Source code (zip):** `$it`" } ?: "") +
+                "\n\n_Tap **On GitHub** (first choice) to build it there and run the emulator test, or **On this phone** to test it here — the APK comes when a test passes._",
+                pendingBuild = "where\u0000$sessionId"), progressId, steps)
+            return
+        }
         val text0 = if (result.success && phoneOnly) buildString {
             append("✅ **$name is built on this phone.**\n\n")
             result.phoneApk?.let { append("- **APK:** `$it`\n") }
             result.phoneSourceZip?.let { append("- **Source code (zip):** `$it`\n") }
+            if (result.testNote.isNotBlank()) append("\n**App test:** ${result.testNote}\n")
             append("\nAndroid's install screen opens now. Both files are in Arin's folder (Builds).")
         } else if (result.success && project != null) buildString {
             append(if (project.selfUpdate) "✅ **The new version of Arin is built.**\n\n" else "✅ **$name is built.**\n\n")
@@ -2280,7 +2332,9 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         val text = text0 + result.message.substringAfter("📥", "").let { if (it.isBlank()) "" else "\n\n📥" + it } +
             // ARIN-PROTECTED: explain-after-coding — the code explained in plain English, with suggestions.
             (if (result.explanation.isNotBlank()) "\n\n" + result.explanation.trim() else "")
-        lastFailure = if (result.success) "" else
+        // strict-tab-scope: the failure is kept for the chat this build belongs to only (never another tab's prompt).
+        val failChat = f.chat
+        var lastFailure = if (result.success) "" else
             "The last Build mode run ($name) FAILED. Reason: ${result.message}" +
                 (if (result.log.isNotBlank()) " Error log (the full list is in the chat message):\n${result.log.take(4_000)}\n" else "") +
                 (result.runUrl?.let { " Full log: $it ." } ?: "") +
@@ -2289,6 +2343,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
             lastFailure = "The last build ($name) produced an APK, but its emulator test found a problem: ${result.testNote} " +
                 "When the person asks to fix it, emit a <build> tag naming the same app that says to fix this crash.\n\n"
         }
+        if (failChat != null) { if (lastFailure.isEmpty()) lastFailures.remove(failChat) else lastFailures[failChat] = lastFailure }
         postToBuildChat(f.chat, Message(fromUser = false, text = text), progressId, steps)
         if (result.success) result.phoneInstallPath?.let { path ->
             runCatching { com.arin.builder.ApkInstaller.install(getApplication(), java.io.File(path)) }
@@ -2308,12 +2363,15 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    /** Details of the last failed build, for the model to explain or fix. */
-    private var lastFailure = ""
+    /** Details of each chat's last failed build, for that chat's model only (keyed by chat id). */
+    private val lastFailures = java.util.concurrent.ConcurrentHashMap<String, String>()
 
-    /** The latest build's links, for the model to give when asked. */
-    private fun latestBuildInfo(): String {
-        val mine = com.arin.builder.BuildRunner.session(linkedBuild(chatId))
+    /**
+     * The latest build's links, for the model to give when asked — only [chat]'s own build (strict-tab-scope: never the
+     * Build tab's or another chat's build, and never the chat that happens to be open on screen).
+     */
+    private fun latestBuildInfo(chat: String): String {
+        val mine = com.arin.builder.BuildRunner.session(linkedBuild(chat))
         if (mine?.running == true) {
             val step = mine.timeline.lastOrNull { it is com.arin.builder.TimelineItem.Event }
                 as? com.arin.builder.TimelineItem.Event
@@ -2322,8 +2380,8 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                 ". Its steps show in the chat and the links will be posted when it's done. Don't send another <build> for THIS app " +
                 "until it finishes (a different app can be built at the same time); answer other questions normally.\n\n"
         }
-        if (lastFailure.isNotEmpty()) return lastFailure
-        val p = (mine ?: com.arin.builder.BuildRunner.current).project ?: return ""
+        lastFailures[chat]?.takeIf { it.isNotEmpty() }?.let { return it }
+        val p = mine?.project ?: return ""
         val apk = p.lastApkUrl ?: return ""
         return "Latest app built in Build mode: ${p.appName}" + (if (p.selfUpdate) " (Arin itself)" else "") +
             ". APK download: $apk . Source code zip: ${com.arin.builder.BuildRunner.sourceZipUrl(p)} . " +
@@ -2358,7 +2416,9 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         val app = getApplication<Application>()
         val phoneReady = com.arin.terminal.Linux.androidBuildReady(app)
         // Where to build: the phone (built-in Linux), or GitHub's cloud shown in the chat or the Build tab. Auto picks one.
-        val onPhone = target == BuildTarget.PHONE || (target == BuildTarget.AUTO && phoneReady && token.isBlank())
+        // ARIN-PROTECTED: github-first — GitHub is the first choice (only GitHub's emulator can test an app before you get
+        // its APK); the phone is used only when you pick it. Auto never quietly switches to the phone.
+        val onPhone = target == BuildTarget.PHONE
         val inBuildTab = target == BuildTarget.BUILD_TAB
         val inCodespace = target == BuildTarget.CODESPACE
         return when {
@@ -2368,9 +2428,10 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                 "To build in a Codespace, sign in with GitHub in Settings → GitHub first."
             !onPhone && token.isBlank() && !phoneReady ->
                 "To build apps, sign in with GitHub in Settings → GitHub, or install the Android build tools in Settings → Linux to build on this phone. Then ask again."
+            !onPhone && !writeFirst && token.isBlank() -> GITHUB_FIRST
             chatBuildRunning() && (name.isBlank() || name.equals(chatBuildSession()?.project?.appName, ignoreCase = true)) ->
                 "${chatBuildAppName()} is still building in this chat. Wait for it or tap Stop — a different app can be built at the same time."
-            provider.needsKey && settings.key(provider).isBlank() -> "Add your ${provider.label} key in Settings."
+            provider.keyMissing(settings.key(provider)) -> "Add your ${provider.label} key in Settings."
             else -> {
                 // A follow-up in the same chat ("try again", "add dark mode") keeps working on the same app.
                 // This chat's saved build (survives restarts). Other builds may be running at the same time.
@@ -2385,6 +2446,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                 val session = if (same) linked!! else com.arin.builder.BuildRunner.createSession()
                 val appName = if (same) current!!.appName
                     else name.ifBlank { description.split(Regex("\\s+")).take(3).joinToString(" ").take(30) }
+                markBuildOwner(session)
                 com.arin.builder.BuildService.start(
                     app,
                     com.arin.builder.BuildRequest(
@@ -2435,8 +2497,10 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         val tl = session.timeline.toList()
         val lastUser = tl.indexOfLast { it is com.arin.builder.TimelineItem.User }
         val lastResult = tl.indexOfLast { it is com.arin.builder.TimelineItem.Result }
-        val unfinished = lastUser > lastResult ||
-            (tl.getOrNull(lastResult) as? com.arin.builder.TimelineItem.Result)?.let { !it.success } == true
+        val lastRes = tl.getOrNull(lastResult) as? com.arin.builder.TimelineItem.Result
+        // Unfinished: stopped, failed, written but not built yet, or compiled only on the phone (not tested yet).
+        val unfinished = lastUser > lastResult || lastRes?.let { !it.success || it.message.startsWith(com.arin.builder.BuildAgent.CODE_READY) ||
+            session.project?.owner == com.arin.builder.BuildAgent.LOCAL_OWNER } == true
         if (!unfinished) return null
         // Only a short "build it on github"-style order; asking for changes makes a new round of coding.
         if (said.none { it.trim().split(Regex("\\s+")).size <= 10 && Prompt.namedBuildTarget(it) != null }) return null
@@ -2460,14 +2524,17 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         val token = githubToken()
         val phoneReady = com.arin.terminal.Linux.androidBuildReady(app)
         val target = when (where) {
-            "auto" -> if (phoneReady && token.isBlank()) "phone" else "github"
+            "auto" -> "github"  // github-first
             "chat", "buildtab" -> "github"
             else -> where
         }
+        // phone-test: building here is tested here too — remind what to turn on (Developer options, Wireless debugging).
+        if (target == "phone" && phoneReady) com.arin.terminal.DeviceTest.reminder(app)?.let { notice = "📱 $it" }
         when {
             target == "phone" && !phoneReady -> return "To build on this phone, install the Android build tools in Settings → Linux first (it shows the download progress)."
-            target != "phone" && token.isBlank() -> return "To build on GitHub, sign in with GitHub in Settings → GitHub first."
+            target != "phone" && token.isBlank() -> return GITHUB_FIRST
         }
+        markBuildOwner(session)
         com.arin.builder.BuildService.start(
             app,
             base.copy(
@@ -2597,9 +2664,10 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
             token.isBlank() -> "To update Arin, sign in with GitHub in Settings → GitHub, then ask again."
             com.arin.builder.BuildRunner.sessions.values.any { it.running && (it.project?.selfUpdate == true || it.pending?.selfUpdate == true) } ->
                 "An update of Arin is already building. Wait for it to finish."
-            provider.needsKey && settings.key(provider).isBlank() -> "Add your ${provider.label} key in Settings."
+            provider.keyMissing(settings.key(provider)) -> "Add your ${provider.label} key in Settings."
             else -> {
                 val session = com.arin.builder.BuildRunner.createSession()
+                markBuildOwner(session)
                 com.arin.builder.BuildService.start(
                     app,
                     com.arin.builder.BuildRequest(
@@ -2676,12 +2744,41 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
     fun startHelperTalk() {
         if (!claudeHelperOn) setClaudeHelper(true)
         helperTalk = true
-        notice = "${modelLabel()} reads every message first, then takes $helperLabel's help. $helperLabel helps and then forgets."
+        notice = if (com.arin.selffix.GodmodeRouting.routesThroughGodmode(getApplication()))
+            "Helper Talk is on: ${modelLabel()} prepares a brief and G0DM0D3 coordinates the helper; the helper never sees your original message."
+        else "${modelLabel()} reads every message first, then takes $helperLabel's help. $helperLabel helps and then forgets."
     }
 
     fun endHelperTalk() {
         helperTalk = false
         notice = "Back to ${modelLabel()}"
+    }
+
+    /**
+     * The main model (any model) is the only one that receives a helper request as user input. It converts that request into a filtered
+     * task brief; Worker.runDetailed then routes it exclusively through G0DM0D3, which alone contacts middle/helper.
+     */
+    private suspend fun askThroughGodmodeGateway(question: String, ownerTexts: Collection<String> = emptyList()): String {
+        val p = provider
+        val m = model
+        val key = settings.key(p)
+        val endpoint = if (p == Provider.Custom) com.arin.llm.CustomApi.current() else null
+        val briefOut = StringBuilder()
+        val gatewaySystem = "You are Arin's main model, the private-input gateway. Convert the supplied request into a concise, " +
+            "neutral task brief for G0DM0D3. Do not quote the user's wording, include transcript history, or expose unnecessary " +
+            "personal details. Preserve only technical facts and requirements necessary to complete the task. Return only the brief."
+        com.arin.llm.Llm.stream(
+            p, key, m, gatewaySystem, listOf(Turn(true, question)), maxTokens = 900,
+            endpoint = endpoint, conv = "godmode-private-gateway:${java.util.UUID.randomUUID()}", boss = true,
+        ).collect { d -> if (d is Delta.Text) briefOut.append(d.text) }
+        val brief = briefOut.toString().trim().takeIf { it.isNotBlank() }
+            ?: return "${modelLabel()} could not prepare a task brief for G0DM0D3."
+        val app = getApplication<Application>()
+        val result = com.arin.selffix.Worker.runDetailed(
+            app, "TASK BRIEF (prepared by the main model):\n$brief", modelLabel(),
+            tab = "helper-gateway", ownerTexts = ownerTexts + question,
+        )
+        return if (result.ok) result.text else "G0DM0D3 could not complete the helper request: ${result.summary()}"
     }
 
     /** Asks the helper and puts the question and answer into [list] (a tab's own conversation). */
@@ -2697,8 +2794,9 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         com.arin.app.ReplyService.hold(app, "helper")
         ArinApp.scope.launch {
             val answer = withContext(Dispatchers.IO) {
-                com.arin.selffix.ClaudeHelper.ask(source = "claude-code", context = app,
-                    question = "A model asks you: $q")
+                if (com.arin.selffix.GodmodeRouting.routesThroughGodmode(app))
+                    askThroughGodmodeGateway("Please provide helper analysis for this request: $q", list.filter { it.fromUser }.map { it.text })
+                else com.arin.selffix.ClaudeHelper.ask(source = "claude-code", context = app, question = "A model asks you: $q")
             }
             withContext(Dispatchers.Main) {
                 askingClaude = false
@@ -2711,8 +2809,9 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Asks the helper and returns its answer (for tabs that show it themselves). */
     suspend fun askHelper(question: String, context: String = "", source: String = "all"): String = withContext(Dispatchers.IO) {
-        com.arin.selffix.ClaudeHelper.ask(source = source, context = getApplication(),
-            question = question)
+        if (com.arin.selffix.GodmodeRouting.routesThroughGodmode(getApplication()))
+            askThroughGodmodeGateway("Helper request: $question\nRelevant supplied context: ${context.take(8_000)}")
+        else com.arin.selffix.ClaudeHelper.ask(source = source, context = getApplication(), question = question)
     }
 
     /** True while a "Talk to…" question waits for the helper's answer. */
@@ -2730,7 +2829,9 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
     fun talkToHelper(question: String, intoChat: Boolean = true) {
         val q = question.trim()
         if (q.isEmpty()) return
-        if (!claudeHelperOn) { notice = "Switch the AI helper on first (⋮ menu)."; return }
+        if (!claudeHelperOn && !com.arin.selffix.GodmodeRouting.routesThroughGodmode(getApplication())) {
+            notice = "Switch the AI helper on first (⋮ menu)."; return
+        }
         val who = helperLabel
         val target = if (intoChat) { if (chatId == null) persist(); chatId } else null
         val recent = if (intoChat) messages.takeLast(8).joinToString("\n\n") { (if (it.fromUser) "Person: " else "Assistant: ") + it.text.take(1_500) } else ""
@@ -2743,9 +2844,9 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         com.arin.app.ReplyService.hold(app, "helper")
         ArinApp.scope.launch {
             val answer = withContext(Dispatchers.IO) {
-                com.arin.selffix.ClaudeHelper.ask(source = "chat", context = app,
-                    question = "A model asks you: $q",
-                )
+                if (com.arin.selffix.GodmodeRouting.routesThroughGodmode(app))
+                    askThroughGodmodeGateway("Please obtain a helper review for this request: $q", if (intoChat) messages.filter { it.fromUser }.map { it.text } else emptyList())
+                else com.arin.selffix.ClaudeHelper.ask(source = "chat", context = app, question = "A model asks you: $q")
             }
             withContext(Dispatchers.Main) {
                 askingClaude = false
@@ -2786,10 +2887,11 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
             token.isBlank() -> "To update Arin, sign in with GitHub in Settings → GitHub first."
             com.arin.builder.BuildRunner.sessions.values.any { it.running && (it.project?.selfUpdate == true || it.pending?.selfUpdate == true) } ->
                 "An update of Arin is already building. Wait for it, or press Stop."
-            provider.needsKey && settings.key(provider).isBlank() -> "Add your ${provider.label} key in Settings."
+            provider.keyMissing(settings.key(provider)) -> "Add your ${provider.label} key in Settings."
             else -> {
                 val resume = retry && previous?.project?.selfUpdate == true
                 val session = if (resume) previous!! else com.arin.builder.BuildRunner.createSession()
+                markBuildOwner(session)
                 com.arin.builder.BuildService.start(
                     app,
                     com.arin.builder.BuildRequest(
@@ -2921,7 +3023,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
             status = null
         }
         // ARIN-PROTECTED: the same error keeps failing: ask Claude for help, whichever model this chat uses.
-        if (streak >= 3 && web.isNotBlank()) {
+        if (streak >= 3 && web.isNotBlank() && !com.arin.selffix.GodmodeRouting.routesThroughGodmode(getApplication())) {
             val app = getApplication<Application>()
             if (com.arin.selffix.ClaudeHelper.route(app, "chat") != null) {
                 status = "Asking the AI helper about the error"
@@ -2932,7 +3034,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
             }
         }
         // ARIN-PROTECTED: team-work in every tab — the worker reads the research and gives the boss a short summary.
-        if (boss != null && web.isNotBlank()) {
+        if (boss != null && web.isNotBlank() && !com.arin.selffix.GodmodeRouting.routesThroughGodmode(getApplication())) {
             web = com.arin.selffix.TeamWork.digest(getApplication<Application>(), errorQuery, web, boss) { _, s -> status = s }
             status = null
         }
@@ -3003,16 +3105,23 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
     fun send(text: String) {
         // Talking with the AI helper: the chat's own model reads the whole message first and drafts its answer; then the
         // helper helps it, and the model gives the final answer (see consultHelper in the reply loop).
-        consultNext = helperTalk && claudeHelperOn
+        consultNext = helperTalk && claudeHelperOn && !com.arin.selffix.GodmodeRouting.routesThroughGodmode(getApplication())
         // "Roll back" / "undo the last change": the app's files go back to how they were before the last change
         // (safe: a new commit on top, so it can itself be undone). Only on the owner's own words.
         if (!streaming && Regex("""(?i)^\s*(please\s+)?(roll\s*back|undo (the |my )?last (change|update|build))\b""").containsMatchIn(text) && rollBack(text)) return
-        // A build from this chat is running: what you type steers it (followed at its next step).
-        if (text.isNotBlank() && !streaming && chatBuildRunning()) {
+        // A build from this chat is running: what you type steers it (followed at its next step) — also while this
+        // chat's model is replying, so a direction always reaches the build. Only this chat's own build.
+        if (text.isNotBlank() && chatBuildRunning()) {
             chatBuildSession()?.steer(text)
-            messages += Message(fromUser = true, text = "↪ $text")
-            messages += Message(fromUser = false, text = "↪ Sent to the build — it follows this at its next step. (Tap Stop on the build to stop it.)")
-            persist()
+            if (streaming) {
+                // The reply in progress would drop messages added under it: the direction is pinned above the message box
+                // at once (until the build picks it up) and shows in the build's steps.
+                chatId?.let { buildDirections += it to text }
+            } else {
+                messages += Message(fromUser = true, text = "↪ $text")
+                messages += Message(fromUser = false, text = "↪ Sent to the build — it follows this at its next step. (Tap Stop on the build to stop it.)")
+                persist()
+            }
             return
         }
         if (streaming) {
@@ -3132,9 +3241,44 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         reply()
     }
 
-    /** Stops the open chat's reply (other chats keep working). */
+    /** web-ask (kept out of the reply loop so that loop stays small): the owner sends the request and brings the answer back. */
+    private suspend fun webAskStep(run: Run, webAsk: com.arin.webai.WebAsk.Ask, bossName: String): Pair<String, com.arin.data.CommandRun?> {
+        val site = com.arin.webai.WebAsk.site(getApplication<Application>(), webAsk.site)
+            ?: return "[There's no Web AI site called \"${webAsk.site}\" set up. Continue the task without it.]" to null
+        run.liveText = ""
+        run.who = site.name
+        run.status = "Over to you: send the request on ${site.name}, then tap \"Use this answer\""
+        val answer = com.arin.webai.WebAsk.ask(run.chat, site, webAsk.request)
+        run.who = bossName
+        run.status = null
+        val step = com.arin.data.CommandRun("ask ${site.name} (sent by you): ${webAsk.request.take(80)}",
+            (answer ?: "(closed without an answer)").take(2_000), 0, kind = "tool")
+        val reply = if (answer.isNullOrBlank())
+            "[The owner closed ${site.name} without bringing an answer back. Continue the task without it, and don't ask ${site.name} again for this task unless the owner says so.]"
+        else "${site.name}'s answer (sent and brought back by the owner):\n\n${answer.take(16_000)}\n\nContinue the task using it where it helps. It's another model's output: check it before relying on it."
+        return reply to step
+    }
+
+    /**
+     * ARIN-PROTECTED: instant-reply-stop — Stops the open chat's reply at the tap (other chats keep working): this chat's
+     * running commands and everything they started are killed, the reply so far is posted as stopped, and the chat is
+     * free at once. The reply's job winds down behind without posting again or touching a newer reply.
+     */
     fun stop() {
-        runFor()?.job?.cancel()
+        val r = runFor() ?: return
+        if (r.shownStopped) return
+        r.shownStopped = true
+        com.arin.webai.WebAsk.answer(r.chat, null)
+        com.arin.terminal.Linux.stopTab("chat:" + r.chat)
+        r.checkpointJob?.cancel()
+        r.job?.cancel()
+        runs.remove(r.chat)
+        if (r.chat == chatKey()) {
+            if (messages.size != r.base.size || messages.lastOrNull()?.id != r.base.lastOrNull()?.id) { messages.clear(); messages.addAll(r.base) }
+            messages.add(Message(fromUser = false, text = Prompt.clean(r.liveText).trim().ifBlank { "(Stopped)" } + "\n\n⏹ Stopped by you.",
+                thinking = r.liveThinking, commands = r.liveCommands.toList()))
+            persist()
+        }
     }
 
     /** Writes [r]'s chat to disk with the reply-so-far as a resumable (interrupted) message. */
@@ -3205,6 +3349,8 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         val userSaid = history.lastOrNull { it.fromUser }?.text.orEmpty()
         val hasChatBuild = history.any { !it.fromUser && (it.text.startsWith("🛠️") || it.text.startsWith("⚠️ **The build")) }
         val app = getApplication<Application>()
+        val operatingMode = com.arin.selffix.GodmodeRouting.current(app)
+        val godmodeGateway = com.arin.selffix.GodmodeRouting.routesThroughGodmode(app)
         // Each chat runs its own reply; others keep going in the background.
         // With the AI helper switched on, it helps the model from the start to the end of every reply.
         val run = Run(chatKey(), title, messages.toList()).also { it.consultHelper = consultNext || claudeHelperOn; it.askedHelper = consultNext; consultNext = false }
@@ -3283,12 +3429,12 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                     topics = Prompt.topics(
                         history.filter { it.fromUser }.takeLast(3).joinToString("\n") { it.text } +
                             // A pending build failure keeps the build rules in.
-                            (if (lastFailure.isNotEmpty()) "\nbuild" else "") + (if (deep) "\nfetch" else ""),
+                            (if (!lastFailures[run.chat].isNullOrEmpty()) "\nbuild" else "") + (if (deep) "\nfetch" else ""),
                         hasBuild = hasChatBuild,
                         usedTerminal = history.takeLast(8).any { it.commands.isNotEmpty() },
                         reaChat = reaChat,
                     ),
-                ) + latestBuildInfo() + (if (reaChat && com.arin.mcp.Mcp.status(com.arin.mcp.Mcp.REA.name) == null)
+                ) + latestBuildInfo(run.chat) + (if (reaChat && com.arin.mcp.Mcp.status(com.arin.mcp.Mcp.REA.name) == null)
                     "\n\nREA STATUS (live, from the app): REA is switched ON for this chat but it is NOT installed or not running, " +
                     "so its tools are unavailable. Don't claim it works and don't try to install it with terminal commands. " +
                     "If asked, say it isn't installed yet and that the person should tap \"Install REA\" above the message box " +
@@ -3298,6 +3444,12 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                     "It is not connected here and its tools can't be called. Any remembered REA facts (tool counts, versions, " +
                     "'connected') describe OTHER chats, not this one. If asked whether REA is active here, answer plainly: no, " +
                     "and it can be switched on for this chat from the ⋮ menu → Activate reverse engineering (REA).")
+                if (helperTalk && godmodeGateway) system += "\n\nHELPER TALK IS ON: delegate this request through <ask_worker> so G0DM0D3 can assign its helper/reviewer stage. Never contact the helper directly."
+                if (godmodeGateway) system += "\n\nMAIN MODEL: you are ${com.arin.selffix.Worker.nice(m)}, Arin's main model chosen by the person in Settings. " +
+                    "CHECK EVERY G0DM0D3 RESULT against the person's request, point by point. " +
+                    "If anything is missing, wrong, simplified or different, send it back with <ask_worker>CORRECTION: each problem and exactly " +
+                    "what to change</ask_worker> (Arin attaches the rejected result for G0DM0D3; up to $GODMODE_MAX_CORRECTIONS corrections). Only " +
+                    "when it fully matches the request do YOU add it to the source code or files with Arin's tools, then answer the person."
                 if (voiceMode) system += VOICE_SPOKEN_STYLE
                 // Linux, the terminal and GitHub: available whenever the task needs them.
                 if (!offline) {
@@ -3306,6 +3458,8 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                     system += com.arin.selffix.LinuxGitHub.note(gh)
                     if (useTerminal) system += com.arin.terminal.Linux.TOOLS_NOTE // ARIN-PROTECTED: apk-toolkit in every tab
                 }
+                // web-ask: the owner's Web AI sites, which the main model may ask (the owner sends and brings answers back).
+                if (!offline) com.arin.webai.WebAsk.note(app)?.let { system += it }
                 var recalls = 0
                 var claudeAsks = 0
                 // A model that writes broken tool calls: retried with plain tags, then the AI helper does that step.
@@ -3313,6 +3467,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                 var helperTakeovers = 0
                 var helperConsulted = false
                 var workerAsks = 0
+                var standaloneOrchestrated = false
                 var reviewsDone = 0
                 val bossName = com.arin.selffix.Worker.nice(m)
                 // ARIN-PROTECTED: boss-minimum-credit — worker mode: your main model gets a short history, short replies,
@@ -3331,7 +3486,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                     // ARIN-PROTECTED: the AI helper guides the model from start to end — a plan before the first step, and
                     // after every step's result the next move (every error is solved one by one: the model asks, the helper
                     // gives the solution). Only the model writes to the person.
-                    if (run.consultHelper && claudeHelperOn && turns.isNotEmpty() && turns.last().fromUser && turns.size != lastGuided) {
+                    if (run.consultHelper && claudeHelperOn && !godmodeGateway && turns.isNotEmpty() && turns.last().fromUser && turns.size != lastGuided) {
                         val lastText = turns.last().text
                         val isError = Regex("(?i)(FAILED|error|exception|not found|denied|cannot|can't|unable|traceback|exit code [1-9])").containsMatchIn(lastText.take(4_000))
                         val first = lastGuided == -1
@@ -3501,7 +3656,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                                         continue
                                     }
                                     // 2. Still failing: the AI helper writes this one step for the model, then the model carries on.
-                                    if (claudeHelperOn && helperTakeovers < 6 && com.arin.selffix.ClaudeHelper.route(app, "chat") != null) {
+                                    if (!godmodeGateway && claudeHelperOn && helperTakeovers < 6 && com.arin.selffix.ClaudeHelper.route(app, "chat") != null) {
                                         helperTakeovers++
                                         run.status = "${m.substringAfterLast('/')} keeps failing here — $helperLabel is doing this step for it"
                                         // Only the boss's own recent steps (never the person's messages).
@@ -3700,8 +3855,19 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                         )
                         continue
                     }
+                    // web-ask: the main model asked one of the owner's Web AI sites. The owner sends it there and brings the
+                    // answer back (the reply waits for that); Arin never sends on the site or reads it by itself.
+                    val webAsk = if (run.webAsks < 2) com.arin.webai.WebAsk.parse(full) else null
+                    if (webAsk != null) {
+                        run.webAsks++
+                        turns += Turn(false, full)
+                        val (reply, step) = webAskStep(run, webAsk, bossName)
+                        if (step != null) { ran += step; run.liveCommands += step }
+                        turns += Turn(true, reply)
+                        continue
+                    }
                     // AI helper: any model can ask the chosen helper (Claude, ChatGPT, Gemini or a Custom API model) for help.
-                    val claudeQ = if (claudeHelperOn && claudeAsks < com.arin.selffix.ClaudeHelper.maxAsks(app)) com.arin.selffix.ClaudeHelper.question(full) else null // ARIN-PROTECTED: ai-helper
+                    val claudeQ = if (!godmodeGateway && claudeHelperOn && claudeAsks < com.arin.selffix.ClaudeHelper.maxAsks(app)) com.arin.selffix.ClaudeHelper.question(full) else null // ARIN-PROTECTED: ai-helper
                     if (claudeQ != null) {
                         claudeAsks++
                         run.liveText = ""
@@ -3720,7 +3886,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                         continue
                     }
                     // ARIN-PROTECTED: worker-mode — the boss hands heavy work to the worker and inspects what comes back.
-                    val workerTask = if (workerAsks < 4 && com.arin.selffix.Worker.on(app)) com.arin.selffix.Worker.task(full) else null
+                    val workerTask = if (workerAsks < (if (godmodeGateway) GODMODE_MAX_CORRECTIONS + 1 else 4) && com.arin.selffix.Worker.on(app)) com.arin.selffix.Worker.task(full) else null
                     if (workerTask != null) {
                         workerAsks++
                         run.liveText = ""
@@ -3731,7 +3897,12 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                         val mapFiles = if (mapNote.isBlank()) emptyList() else pmap!!.relevant(workerTask)
                         if (pmap != null) com.arin.selffix.Orchestrator.log(runLog, run.ctx?.runId.orEmpty(), run.chat, "map", mapOf("project" to pmap.projectId,
                             "version" to pmap.version, "files" to pmap.files.size.toString(), "given" to mapFiles.joinToString(",")))
-                        val brief = com.arin.selffix.Orchestrator.delegationBrief(workerTask, run.plan, mapNote)
+                        // A correction from the main model carries the rejected result, so G0DM0D3's team can fix it.
+                        val rejected = if (godmodeGateway && lastWorkerResult.isNotBlank() &&
+                            Regex("""(?im)^\s*\W{0,3}CORRECTION\b""").containsMatchIn(workerTask.take(4_000))) lastWorkerResult else ""
+                        val brief = com.arin.selffix.Orchestrator.delegationBrief(workerTask, run.plan, mapNote) +
+                            (if (rejected.isBlank()) "" else "\n\nPREVIOUS RESULT (checked by the main model and not accepted). Fix every problem " +
+                                "listed above, keep what was already right, and return the complete corrected result:\n" + rejected.take(12_000))
                         val wr = com.arin.selffix.Worker.runDetailed(app, brief, bossName, tab = run.chat, ownerTexts = ownerWords) { w, s -> run.who = w; run.status = s }
                         var who = wr.who
                         var result = if (wr.ok) wr.text else ""
@@ -3749,7 +3920,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                                     .collect { d -> if (d is Delta.Text) sb.append(d.text) }
                                 com.arin.selffix.RefusalReview.Reply(bossName, sb.toString())
                             }
-                            val helperTurn: (suspend (String) -> com.arin.selffix.RefusalReview.Reply)? = if (claudeHelperOn) ({ q ->
+                            val helperTurn: (suspend (String) -> com.arin.selffix.RefusalReview.Reply)? = if (claudeHelperOn && !godmodeGateway) ({ q ->
                                 com.arin.selffix.RefusalReview.Reply(com.arin.selffix.ClaudeHelper.helper(app).name,
                                     com.arin.selffix.ClaudeHelper.ask(app, q, source = "chat", ownerTexts = ownerWords) { run.status = it })
                             }) else null
@@ -3792,7 +3963,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                                     com.arin.selffix.Orchestrator.Ledger(com.arin.selffix.Orchestrator.record(run.ctx?.runId.orEmpty(), run.chat, "", workerTask)))
                                 if (acc.accepted) workerAccepted = true
                                 // The plan chose an independent review: one helper call that challenges the result.
-                                val review = if (acc.accepted && claudeHelperOn && run.plan?.approach == com.arin.selffix.Orchestrator.Approach.MIDDLE_WITH_HELPER_REVIEW &&
+                                val review = if (acc.accepted && claudeHelperOn && !godmodeGateway && run.plan?.approach == com.arin.selffix.Orchestrator.Approach.MIDDLE_WITH_HELPER_REVIEW &&
                                     reviewsDone < (run.plan?.budget?.reviews ?: 0)) {
                                     reviewsDone++
                                     run.status = "${com.arin.selffix.ClaudeHelper.helper(app).name} is reviewing the worker's result"
@@ -3802,6 +3973,11 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                                 if (review.isNotBlank() && com.arin.selffix.Orchestrator.reviewFoundIssues(review)) workerAccepted = false
                                 (if (acc.accepted) "" else "[Arin check: ${acc.status} — ${acc.reason}. Don't accept this as done without evidence.]\n") +
                                 (if (review.isNotBlank()) "[INDEPENDENT REVIEW by ${com.arin.selffix.ClaudeHelper.helper(app).name} (model output, unverified):\n${review.take(6_000)}]\n" else "") +
+                                (if (godmodeGateway) "[G0DM0D3 RESULT (correction ${(workerAsks - 1).coerceAtLeast(0)} of ${GODMODE_MAX_CORRECTIONS}). " +
+                                    "Check it point by point against the person's request. If anything is missing, wrong or different, send it back with " +
+                                    "<ask_worker>CORRECTION: each problem and exactly what to change</ask_worker>" +
+                                    (if (workerAsks > GODMODE_MAX_CORRECTIONS) " — no corrections are left, so fix the remaining problems yourself" else "") +
+                                    ". When it fully matches, YOU add it to the source code or files with Arin's tools, then answer the person.]\n" else "") +
                                 "[WORKER RESULT from $who (Middle-model output: unverified until checked against the source or a command) — inspect it. If it's right, answer the person and write " +
                                 "${com.arin.selffix.Worker.RESULT_TAG} where its output should appear (don't copy it). If it's wrong, send directions " +
                                 "in another <ask_worker>.]\n" + result.take(16_000) })
@@ -3968,7 +4144,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                         // helper helps it, and the model gives the final answer with that help.
                         // ARIN-PROTECTED: credit-saver — with the saver on, the draft isn't sent for a second pass every reply
                         // (that doubled your model's and Claude's use even for "hi"); only when you asked for the helper.
-                        if (run.consultHelper && !helperConsulted && claudeHelperOn && (run.askedHelper || !com.arin.selffix.CreditSaver.on(app))) {
+                        if (run.consultHelper && !helperConsulted && claudeHelperOn && !godmodeGateway && (run.askedHelper || !com.arin.selffix.CreditSaver.on(app))) {
                             helperConsulted = true
                             // Only the boss's own draft goes to the helper (never the person's message).
                             val help = com.arin.selffix.ClaudeHelper.ask(source = "chat", context = app, ownerTexts = ownerWords, question =
@@ -3979,6 +4155,27 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                             turns += Turn(false, full)
                             turns += Turn(true, "[Help from the AI helper ($helperLabel), which the person asked you to use:]\n$help\n\n" +
                                 "Now give the person your final answer, using this help where it is right. Don't mention this note.")
+                            run.liveText = ""
+                            continue
+                        }
+                        // Standalone mode is enforced in code as well as in the system prompt: if the main model did not emit
+                        // an ask_worker tag, it still prepares a filtered brief and sends the request through G0DM0D3 once.
+                        val activeGodmodeMode = operatingMode
+                        val hybridNeedsManager = activeGodmodeMode == com.arin.selffix.GodmodeMode.HYBRID &&
+                            (userSaid.length > 500 || Regex("(?i)\\b(build|code|implement|debug|investigate|research|compare|integrate|refactor|architecture|plan|analy[sz]e)\\b").containsMatchIn(userSaid))
+                        val standaloneNeedsManager = activeGodmodeMode == com.arin.selffix.GodmodeMode.STANDALONE
+                        if ((standaloneNeedsManager || hybridNeedsManager || helperTalk) && workerAsks == 0 && !standaloneOrchestrated) {
+                            standaloneOrchestrated = true
+                            run.status = "$bossName is preparing the private task brief for G0DM0D3…"
+                            val managed = askThroughGodmodeGateway(
+                                "User request to fulfil: $userSaid\n\nThe main model's current analysis and any extracted attachment facts:\n${Prompt.clean(full).take(8_000)}",
+                                ownerWords,
+                            )
+                            run.status = "G0DM0D3 returned its result; $bossName is checking it against your request"
+                            turns += Turn(false, full)
+                            turns += Turn(true, "[G0DM0D3 result — check it point by point against the person's request. If anything is missing, wrong or different, send it back with " +
+                                "<ask_worker>CORRECTION: each problem and exactly what to change</ask_worker>. When it fully matches, add it to the source code or files " +
+                                "yourself with Arin's tools, then answer the person:]\n$managed\n\nPreserve uncertainty and do not claim actions were run unless Arin actually ran them.")
                             run.liveText = ""
                             continue
                         }
@@ -4043,7 +4240,9 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                         ArinApp.scope.launch(kotlinx.coroutines.Dispatchers.Main) {
                             // Stopped earlier and now told where ("build on github"): carry on from where it stopped
                             // (the code already written is kept), only at the place they named.
-                            (continueStoppedBuild(saidAll, target) ?: startBuild(name, description, target))?.let { if (it.isNotEmpty()) notice = it }
+                            // ARIN-PROTECTED: ask-where-after-coding — new coding is always written first, explained with
+                        // suggestions, and then you're asked where to build (the place you named is shown first).
+                        (continueStoppedBuild(saidAll, target) ?: namedPlace.put(run.chat, target).let { startBuild(name, description, BuildTarget.AUTO, writeFirst = true) })?.let { if (it.isNotEmpty()) notice = it }
                         }
                     } else if (ordered && run.chat == chatKey()) {
                         // Told to build: write the code now; where to build is asked once it's written.
@@ -4092,9 +4291,14 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                         pendingBuild = pendingBuild,
                     )
                 }
-                withContext(Dispatchers.IO) { runCatching { finishRun(run, Prompt.clean(answer), ran.toList(), failure, workerAccepted) } }
-                runs.remove(run.chat)
-                if (run.chat == chatKey()) {
+                // Not awaited: the reply must reach the chat before anything else runs, or a build it just started
+                // posts its progress message first and the realign below wipes it (no build progress in the chat).
+                val finAnswer = Prompt.clean(answer); val finRan = ran.toList(); val finFailure = failure; val finAccepted = workerAccepted
+                ArinApp.scope.launch(Dispatchers.IO) { runCatching { finishRun(run, finAnswer, finRan, finFailure, finAccepted) } }
+                if (runs[run.chat] === run) runs.remove(run.chat)  // never a newer reply's run
+                if (run.shownStopped) {
+                    // Stop already posted the reply so far (instant stop): nothing more to show.
+                } else if (run.chat == chatKey()) {
                     // This chat is open: show the answer here. Append in place (no full-list rebuild) when nothing
                     // moved; only realign if the user navigated away and back during the reply.
                     if (messages.size != run.base.size || messages.lastOrNull()?.id != run.base.lastOrNull()?.id) {
@@ -4112,7 +4316,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                 }
                 ReplyService.stop(app) // counted: the notification stays while any other task still runs
                 // ARIN-PROTECTED: research-first-error-help — a failed reply: search the internet first, then say how to fix it.
-                if (failure != null && !stopped && run.chat != TEMP_CHAT) {
+                if (failure != null && !stopped && !run.shownStopped && run.chat != TEMP_CHAT) {
                     val err = failure!!
                     val target = run.chat
                     // Keep running in the background while researching the error and carrying on.
@@ -4826,6 +5030,10 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
 
     fun hasKeyFor(api: com.arin.data.SavedApi) = settings.apiKey(api).isNotBlank()
 
+    /** All models of the service at [url] (the key typed, else the saved one, else none — base URL only). */
+    suspend fun listModelsAt(old: com.arin.data.SavedApi?, url: String, key: String, format: com.arin.llm.ApiFormat): List<com.arin.llm.ModelOption> =
+        com.arin.llm.Llm.modelsAt(com.arin.llm.CustomApi.normalize(url, format), format, key.ifBlank { old?.let { settings.apiKey(it) }.orEmpty() })
+
     /** The saved API in use right now, if any. */
     fun currentSavedApi(): com.arin.data.SavedApi? {
         activeApiTick
@@ -4998,3 +5206,6 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         """.trimIndent()
     }
 }
+
+/** How many times the main model may send G0DM0D3's result back for correction before it fixes the rest itself. */
+private const val GODMODE_MAX_CORRECTIONS = 3

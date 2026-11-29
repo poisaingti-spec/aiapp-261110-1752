@@ -148,6 +148,10 @@ fun BuildScreen(chat: ChatViewModel, vm: BuildViewModel, onBack: () -> Unit, onO
     }
 
     val listState = rememberLazyListState()
+    // When this tab opens empty, show a build that's already running (e.g. one started from a chat). Display only —
+    // builds keep running in their own sessions; nothing about tab isolation changes.
+    val buildTabCtx = androidx.compose.ui.platform.LocalContext.current
+    LaunchedEffect(Unit) { BuildRunner.showRunningIfIdle(buildTabCtx) }
     LaunchedEffect(vm.timeline.size) {
         if (vm.timeline.isNotEmpty()) listState.animateScrollToItem(vm.timeline.size - 1)
     }
@@ -615,7 +619,7 @@ private fun BuildComposer(chat: ChatViewModel, vm: BuildViewModel, onOpenSetting
                         text.isBlank() && attached.isEmpty() -> "Describe what you want."
                         project == null && name.isBlank() -> "Give the app a name."
                         chat.githubToken().isBlank() -> "Sign in with GitHub in Settings first."
-                        chat.provider.needsKey && chat.key(chat.provider).isBlank() -> "Add your ${chat.provider.label} key in Settings."
+                        chat.provider.keyMissing(chat.key(chat.provider)) -> "Add your ${chat.provider.label} key in Settings."
                         chat.model.isBlank() -> "Pick a model on the chat screen first."
                         else -> null
                     }

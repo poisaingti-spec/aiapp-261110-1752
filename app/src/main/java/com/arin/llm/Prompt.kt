@@ -457,8 +457,10 @@ object Prompt {
         append("errors, and offers to install the update. Agree on the change first if it's unclear.\n\n")
         } else append("Arin can update its own code with <update_arin>…</update_arin>; full rules are given when the person asks to change Arin.\n\n")
         // Any model can call Claude for help; errors are always researched on the internet first (protected rules).
-        // AI helper (Claude, ChatGPT, Gemini or a Custom API model): only when it is switched on.
-        append(runCatching { com.arin.selffix.ClaudeHelper.instructions(com.arin.ArinApp.instance) }.getOrDefault("")) // ARIN-PROTECTED: ai-helper
+        // In G0DM0D3 modes, the helper is only addressed by G0DM0D3; never instruct DeepSeek to contact it directly.
+        if (!runCatching { com.arin.selffix.GodmodeRouting.routesThroughGodmode(com.arin.ArinApp.instance) }.getOrDefault(false)) {
+            append(runCatching { com.arin.selffix.ClaudeHelper.instructions(com.arin.ArinApp.instance) }.getOrDefault("")) // ARIN-PROTECTED: ai-helper
+        }
         append(runCatching { com.arin.selffix.Worker.instructions(com.arin.ArinApp.instance) }.getOrDefault("")) // ARIN-PROTECTED: worker-mode
         append(runCatching { com.arin.selffix.TeamWork.instructions(com.arin.ArinApp.instance) }.getOrDefault("")) // ARIN-PROTECTED: team-work in every tab
         append(com.arin.selffix.TaskSummary.RULE).append('\n') // ARIN-PROTECTED: task-summary in every tab
@@ -611,7 +613,7 @@ object Prompt {
     /** An unfinished tag at the end of a reply: on its own line, or with attributes, so prose mentions stay. */
     private fun openTail(tag: String) = Regex("""(?:(?m:^)[ \t]*<$tag\b|<$tag\s+\w+=)[\s\S]*$""")
 
-    fun clean(reply: String): String = withCodeMasked(reply, { cleanTags(com.arin.selffix.TeamWork.clean(com.arin.selffix.ClaudeHelper.clean(it))) }) { r, unmask -> unmask(r) }
+    fun clean(reply: String): String = withCodeMasked(reply, { cleanTags(com.arin.webai.WebAsk.clean(com.arin.selffix.TeamWork.clean(com.arin.selffix.ClaudeHelper.clean(it)))) }) { r, unmask -> unmask(r) }
 
     private fun cleanTags(reply: String): String =
         reply.replace(rememberTag, "").replace(Regex("""<remember>[^<]*$"""), "")
