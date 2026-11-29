@@ -323,7 +323,7 @@ private fun WorkerModeUi(vm: com.arin.chat.ChatViewModel) {
             " · " + w.model.ifBlank { "default model" }
     }
     androidx.compose.material3.HorizontalDivider()
-    var team by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(Team.on(c)) }
+    var team by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(Team.setting(c)) }
     androidx.compose.foundation.layout.Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
         androidx.compose.foundation.layout.Column(androidx.compose.ui.Modifier.weight(1f)) {
             androidx.compose.material3.Text("Model team (G0DM0D3, middle models and helpers)")

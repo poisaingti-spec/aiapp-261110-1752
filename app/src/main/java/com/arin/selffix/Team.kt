@@ -11,9 +11,18 @@ object Team {
     private const val PREFS = "model_team"
     private const val KEY = "on"
 
-    fun on(c: Context?): Boolean = c == null || c.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean(KEY, true)
+    /** The Settings switch itself. */
+    fun setting(c: Context?): Boolean = c == null || c.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean(KEY, true)
 
     fun set(c: Context, on: Boolean) = c.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putBoolean(KEY, on).apply()
+
+    /** Arin mode's "Only the selected model" switch: no G0DM0D3, no middle worker, no helper. */
+    fun arinSolo(c: Context?): Boolean = c != null && c.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean("arin_solo", false)
+
+    fun setArinSolo(c: Context, on: Boolean) = c.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putBoolean("arin_solo", on).apply()
+
+    /** True when the team may work: the Settings switch is on, and Arin mode is not set to "Only the selected model". */
+    fun on(c: Context?): Boolean = setting(c) && !(arinSolo(c) && c != null && GodmodeModeStore.get(c) == GodmodeMode.ARIN)
 
     /** G0DM0D3 manages the work only while the team is on (G0DM0D3's own routing is unchanged). */
     fun godmode(c: Context): Boolean = on(c) && GodmodeRouting.routesThroughGodmode(c)
