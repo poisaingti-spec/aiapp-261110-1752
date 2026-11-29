@@ -3867,8 +3867,8 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                         continue
                     }
                     // AI helper: any model can ask the chosen helper (Claude, ChatGPT, Gemini or a Custom API model) for help.
-                    val claudeQ = if (!godmodeGateway && claudeHelperOn && claudeAsks < com.arin.selffix.ClaudeHelper.maxAsks(app)) com.arin.selffix.ClaudeHelper.question(full) else null // ARIN-PROTECTED: ai-helper
-                    if (claudeQ != null) {
+                    val claudeQ = if (claudeHelperOn && claudeAsks < com.arin.selffix.ClaudeHelper.maxAsks(app)) com.arin.selffix.ClaudeHelper.question(full) else null // ARIN-PROTECTED: ai-helper
+                    if (claudeQ != null && !godmodeGateway) {
                         claudeAsks++
                         run.liveText = ""
                         run.status = "$bossName asked ${com.arin.selffix.ClaudeHelper.helper(app).name} for help — ${com.arin.selffix.ClaudeHelper.helper(app).name} is helping $bossName"
