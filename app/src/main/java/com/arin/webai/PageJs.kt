@@ -126,6 +126,34 @@ object PageJs {
     suspend fun previewCount(w: WebView): Int =
         eval(w, "String(document.querySelectorAll('img[src^=\"blob:\"],img[src^=\"data:\"]').length)").toIntOrNull() ?: 0
 
+    /** Something on the page the owner can save: a file link, a picture, or a code block from the chat. */
+    data class Found(val kind: String, val url: String, val index: Int, val lang: String, val label: String)
+
+    /** Looks through the page (newest first) for files, pictures and code blocks the chat has put there. */
+    suspend fun findDownloads(w: WebView): List<Found> {
+        val raw = eval(w, """
+            (function(){ var out=[]; window.__arinCode=[]; var seen={};
+              function add(o){ var k=o.kind+'|'+(o.url||o.i); if(seen[k]) return; seen[k]=1; out.push(o); }
+              var ext=/\.(pdf|zip|rar|7z|tar|gz|docx?|xlsx?|pptx?|csv|txt|md|json|xml|html?|apk|mp3|wav|mp4|webm|mov|png|jpe?g|gif|webp|svg|py|js|ts|kt|java|c|cpp|sh|ipynb)(\?|#|${'$'})/i;
+              Array.from(document.querySelectorAll('a[href]')).forEach(function(a){ var h=a.href; if(!h || h.indexOf('javascript:')===0) return;
+                if(a.hasAttribute('download') || ext.test(h.split('#')[0])) add({kind:'file', url:h, label:(a.getAttribute('download')||a.innerText||h).trim().slice(0,80)}); });
+              Array.from(document.images).forEach(function(im){ var s=im.currentSrc||im.src; if(!s) return;
+                if((im.naturalWidth||0)<150||(im.naturalHeight||0)<150) return; add({kind:'image', url:s, label:'Picture '+im.naturalWidth+'x'+im.naturalHeight}); });
+              Array.from(document.querySelectorAll('pre')).forEach(function(p){ var t=p.innerText||''; if(t.trim().length<20) return;
+                var c=p.querySelector('code'); var m=((c&&c.className)||'').match(/language-([\w+#-]+)/);
+                window.__arinCode.push(t); add({kind:'code', i:window.__arinCode.length-1, lang:m?m[1]:'', label:t.trim().split('\n')[0].slice(0,60)}); });
+              return JSON.stringify(out.reverse().slice(0,60)); })()
+        """.trimIndent())
+        return runCatching {
+            val a = org.json.JSONArray(unescape(raw))
+            List(a.length()) { val o = a.getJSONObject(it)
+                Found(o.getString("kind"), o.optString("url"), o.optInt("i", -1), o.optString("lang"), o.optString("label")) }
+        }.getOrDefault(emptyList())
+    }
+
+    /** The text of the code block [i] found by [findDownloads]. */
+    suspend fun codeText(w: WebView, i: Int): String = unescape(eval(w, "String((window.__arinCode||[])[$i]||'')"))
+
     /** Outlines the site's send button so the owner finds it at once. "ok" or "none". */
     suspend fun highlightSend(w: WebView): String = eval(w, TARGET + """
         (function(){ try {

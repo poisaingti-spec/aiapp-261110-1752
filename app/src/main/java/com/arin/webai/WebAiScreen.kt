@@ -29,6 +29,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.navigationBarsPadding
@@ -199,6 +200,7 @@ internal fun SitePage(site: WebAiSite, onClose: () -> Unit) {
     var canGoBack by remember { mutableStateOf(false) }
     var canGoForward by remember { mutableStateOf(false) }
     var menuOpen by remember { mutableStateOf(false) }
+    var found by remember { mutableStateOf<List<PageJs.Found>?>(null) }
     fun toast(s: String) = Toast.makeText(ctx, s, Toast.LENGTH_LONG).show()
     fun go(raw: String) {
         val u = WebAiText.normalizeUrl(raw) ?: "https://www.google.com/search?q=" + Uri.encode(raw.trim())
@@ -363,6 +365,11 @@ internal fun SitePage(site: WebAiSite, onClose: () -> Unit) {
                         keyboardActions = androidx.compose.foundation.text.KeyboardActions(onGo = { go(address.text) }),
                     )
                     IconButton(onClick = { attachPicker.launch(arrayOf("*/*")) }) { Text("📎") }
+                    // Saves what the chat has put on the page: files, pictures and code blocks (pick from a list).
+                    IconButton(onClick = { web?.let { w -> scope.launch {
+                        val list = PageJs.findDownloads(w)
+                        if (list.isEmpty()) toast("Nothing to download on this page yet.") else found = list
+                    } } }) { Text("⬇") }
                     Box {
                         IconButton(onClick = { menuOpen = true }) { Icon(Icons.Filled.MoreVert, contentDescription = "Menu") }
                         DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
@@ -416,6 +423,37 @@ internal fun SitePage(site: WebAiSite, onClose: () -> Unit) {
     }
 
     DisposableEffect(site.id) { onDispose { closePopup(); web?.let { runCatching { it.stopLoading(); it.destroy() } }; web = null } }
+
+    found?.let { list ->
+        AlertDialog(
+            onDismissRequest = { found = null },
+            title = { Text("Download from this page") },
+            text = {
+                LazyColumn(Modifier.heightIn(max = 360.dp)) {
+                    items(list) { f ->
+                        Text(
+                            (when (f.kind) { "image" -> "🖼 "; "code" -> "📄 Code: "; else -> "📁 " }) + f.label.ifBlank { f.url },
+                            maxLines = 2, overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.fillMaxWidth().clickable {
+                                found = null
+                                val w = web ?: return@clickable
+                                scope.launch {
+                                    if (f.kind == "code") {
+                                        val ext = when (f.lang.lowercase()) { "python", "py" -> "py"; "kotlin", "kt" -> "kt"; "javascript", "js" -> "js"
+                                            "typescript", "ts" -> "ts"; "java" -> "java"; "html" -> "html"; "css" -> "css"; "json" -> "json"; "bash", "sh", "shell" -> "sh"
+                                            "c" -> "c"; "cpp", "c++" -> "cpp"; "xml" -> "xml"; "" -> "txt"; else -> f.lang.lowercase().filter { it.isLetterOrDigit() }.take(6).ifBlank { "txt" } }
+                                        val ok = saveBytes(ctx, "code-${System.currentTimeMillis() / 1000}.$ext", "text/plain", PageJs.codeText(w, f.index).toByteArray())
+                                        toast(if (ok) "Code saved to Download/Arin" else "This couldn't be saved.")
+                                    } else download(ctx, w, f.url, w.settings.userAgentString, null, null, siteCookies(w))
+                                }
+                            }.padding(vertical = 10.dp),
+                        )
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { found = null }) { Text("Close") } },
+        )
+    }
 
     micAsk?.let { req ->
         AlertDialog(
