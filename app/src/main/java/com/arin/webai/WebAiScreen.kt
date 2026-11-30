@@ -555,6 +555,14 @@ internal fun setUpSite(w: WebView, site: WebAiSite, desktop: Boolean, hooks: Sit
             }
             return true
         }
+        // A page that can't load says why (instead of staying blank), like Chrome's error page.
+        override fun onReceivedError(view: WebView, request: WebResourceRequest, error: android.webkit.WebResourceError) {
+            if (request.isForMainFrame) Toast.makeText(c, "Couldn't open ${request.url.host ?: "page"}: ${error.description}", Toast.LENGTH_LONG).show()
+        }
+        override fun onReceivedSslError(view: WebView, handler: android.webkit.SslErrorHandler, error: android.net.http.SslError) {
+            handler.cancel()
+            Toast.makeText(c, "Blocked ${error.url.substringAfter("://").substringBefore('/')}: its security certificate isn't valid.", Toast.LENGTH_LONG).show()
+        }
         override fun onPageFinished(view: WebView, url: String) {
             cookies.flush(); view.evaluateJavascript(PageJs.DOWNLOAD_HOOK, null); hooks.urlChanged(view, url)
         }
