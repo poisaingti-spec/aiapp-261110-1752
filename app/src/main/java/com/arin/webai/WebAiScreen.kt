@@ -23,6 +23,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -39,12 +40,16 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -52,6 +57,7 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -67,6 +73,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -186,9 +194,11 @@ internal fun SitePage(site: WebAiSite, onClose: () -> Unit) {
     var popupTitle by remember { mutableStateOf("") }
     // A full address bar: this is a real browser tab, not limited to the site it was opened from — the owner can
     // type or search any address and navigate anywhere, inside this site's own sign-in storage.
-    var address by remember { mutableStateOf(site.url) }
+    var address by remember { mutableStateOf(TextFieldValue(site.url)) }
     var addressFocused by remember { mutableStateOf(false) }
+    var canGoBack by remember { mutableStateOf(false) }
     var canGoForward by remember { mutableStateOf(false) }
+    var menuOpen by remember { mutableStateOf(false) }
     fun toast(s: String) = Toast.makeText(ctx, s, Toast.LENGTH_LONG).show()
     fun go(raw: String) {
         val u = WebAiText.normalizeUrl(raw) ?: "https://www.google.com/search?q=" + Uri.encode(raw.trim())
@@ -224,7 +234,10 @@ internal fun SitePage(site: WebAiSite, onClose: () -> Unit) {
             },
             closeWindow = { closePopup() },
             imageLongPress = { saveImage = it },
-            urlChanged = { w, url -> if (!addressFocused) address = url; canGoForward = w.canGoForward() },
+            urlChanged = { w, url ->
+                if (!addressFocused) address = TextFieldValue(url)
+                canGoBack = w.canGoBack(); canGoForward = w.canGoForward()
+            },
         )
     }
 
@@ -314,41 +327,55 @@ internal fun SitePage(site: WebAiSite, onClose: () -> Unit) {
 
     Scaffold(topBar = {
         Column {
-            TopAppBar(
-                title = { Text(title.ifBlank { site.name }, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                navigationIcon = { IconButton(onClick = onClose) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back to the list") } },
-                actions = {
+            // A real browser toolbar: close-tab, back, forward, an editable address bar (search or any URL, not
+            // only the site this tab was opened from), reload/stop, the owner's 📎 attach-to-chat-box button, and a
+            // Chrome-style overflow menu — everything else about this tab behaves like a normal browser tab.
+            Surface(tonalElevation = 2.dp) {
+                Row(
+                    Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = 4.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    IconButton(onClick = onClose) { Icon(Icons.Filled.Close, contentDescription = "Close tab") }
+                    IconButton(onClick = { web?.takeIf { it.canGoBack() }?.goBack() }, enabled = canGoBack) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+                    }
+                    IconButton(onClick = { web?.takeIf { it.canGoForward() }?.goForward() }, enabled = canGoForward) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = "Forward")
+                    }
+                    OutlinedTextField(
+                        value = address,
+                        onValueChange = { address = it },
+                        modifier = Modifier.weight(1f).padding(horizontal = 4.dp).onFocusChanged { focus ->
+                            addressFocused = focus.isFocused
+                            address = if (focus.isFocused) address.copy(selection = TextRange(0, address.text.length))
+                                      else web?.url?.let { TextFieldValue(it) } ?: address
+                        },
+                        singleLine = true,
+                        textStyle = MaterialTheme.typography.bodySmall,
+                        placeholder = { Text("Search or type web address") },
+                        trailingIcon = {
+                            IconButton(onClick = { if (progress in 1..99) web?.stopLoading() else web?.reload() }) {
+                                Icon(if (progress in 1..99) Icons.Filled.Close else Icons.Filled.Refresh,
+                                     contentDescription = if (progress in 1..99) "Stop" else "Reload")
+                            }
+                        },
+                        keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(imeAction = androidx.compose.ui.text.input.ImeAction.Go),
+                        keyboardActions = androidx.compose.foundation.text.KeyboardActions(onGo = { go(address.text) }),
+                    )
                     IconButton(onClick = { attachPicker.launch(arrayOf("*/*")) }) { Text("📎") }
-                    IconButton(onClick = { web?.reload() }) { Icon(Icons.Filled.Refresh, contentDescription = "Reload") }
-                    // Desktop or mobile version of the site (remembered for this site).
-                    TextButton(onClick = {
-                        desktop = !desktop; WebAiStore.setDesktop(ctx, site, desktop)
-                        web?.let { applyView(it, desktop); it.reload() }
-                    }) { Text(if (desktop) "Mobile" else "Desktop") }
-                },
-            )
-            // A real browser address bar: type or search any address — not only the site this tab was opened from —
-            // and it loads right here, inside this tab's own sign-in storage.
-            Row(
-                Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                IconButton(onClick = { web?.takeIf { it.canGoForward() }?.goForward() }, enabled = canGoForward) {
-                    Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = "Forward")
+                    Box {
+                        IconButton(onClick = { menuOpen = true }) { Icon(Icons.Filled.MoreVert, contentDescription = "Menu") }
+                        DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                            DropdownMenuItem(
+                                text = { Text(if (desktop) "Request mobile site" else "Request desktop site") },
+                                onClick = {
+                                    menuOpen = false; desktop = !desktop; WebAiStore.setDesktop(ctx, site, desktop)
+                                    web?.let { applyView(it, desktop); it.reload() }
+                                },
+                            )
+                        }
+                    }
                 }
-                OutlinedTextField(
-                    value = address,
-                    onValueChange = { address = it },
-                    modifier = Modifier.weight(1f).onFocusChanged { focus ->
-                        addressFocused = focus.isFocused
-                        if (!focus.isFocused) web?.url?.let { address = it }
-                    },
-                    singleLine = true,
-                    textStyle = MaterialTheme.typography.bodySmall,
-                    keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(imeAction = androidx.compose.ui.text.input.ImeAction.Go),
-                    keyboardActions = androidx.compose.foundation.text.KeyboardActions(onGo = { go(address) }),
-                )
-                TextButton(onClick = { go(address) }) { Text("Go") }
             }
             if (progress in 1..99) LinearProgressIndicator(progress = { progress / 100f }, modifier = Modifier.fillMaxWidth())
             parts?.let { p ->
