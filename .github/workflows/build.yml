@@ -56,6 +56,7 @@ jobs:
           name: Sanjoy Ingti Offline GPS/Geotag v${{ github.run_number }}
           target_commitish: ${{ github.sha }}
           files: apk/SanjoyIngti-OfflineGPS-Geotag.apk
+          body: ${{ github.event.head_commit.message }}
       - name: Commit APK to branch
         run: |
           git config user.name "github-actions"

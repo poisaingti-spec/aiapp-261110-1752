@@ -176,7 +176,7 @@ private fun GeoCamera() {
 
     val pickGallery = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         if (uri == null) return@rememberLauncherForActivityResult
-        val info = Photo.infoFrom(GpsEngine.state.value.fix, GpsEngine.best(), GpsEngine.heading.value, address, note)
+        val info = Photo.infoFrom(GpsEngine.state.value.fix, GpsEngine.bestFix(), GpsEngine.heading.value, address, note)
         if (info == null) { toast(ctx, "Waiting for GPS fix…"); return@rememberLauncherForActivityResult }
         busy = true
         scope.launch {
@@ -201,11 +201,13 @@ private fun GeoCamera() {
             .clip(RoundedCornerShape(10.dp)).background(Color(0xA6081429)).padding(10.dp)) {
             if (fix == null) Text("🔎 Waiting for GPS fix… go under open sky", color = Gold)
             else {
-                Text(String.format(Locale.US, "Lat %.6f°   Long %.6f°", fix.latitude, fix.longitude), color = Color.White,
+                val bf = GpsEngine.bestFix()
+                Text(String.format(Locale.US, "Lat %.7f°   Long %.7f°", bf?.lat ?: fix.latitude, bf?.lng ?: fix.longitude), color = Color.White,
                     fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace, fontSize = 14.sp)
                 Text(listOfNotNull(
                     if (fix.hasAltitude()) String.format(Locale.US, "Alt %.0f m", fix.altitude) else null,
-                    if (fix.hasAccuracy()) String.format(Locale.US, "±%.0f m", fix.accuracy) else null,
+                    bf?.let { if (it.acc < 1f) String.format(Locale.US, "±%.0f cm", it.acc * 100) else String.format(Locale.US, "±%.1f m", it.acc) },
+                    bf?.takeIf { it.samples >= 10 }?.let { "🎯 locked" },
                     heading?.let { String.format(Locale.US, "%.0f° %s", it, Geo.compassName(it)) }
                 ).joinToString("   "), color = Color.White, fontSize = 12.sp)
                 address?.let { Text(it, color = Color(0xFFB3E5FC), fontSize = 11.sp, maxLines = 2) }
@@ -230,7 +232,7 @@ private fun GeoCamera() {
             Box(Modifier.size(78.dp).clip(CircleShape).background(Brush.radialGradient(listOf(Color.White, Gold)))
                 .border(4.dp, Color.White, CircleShape)
                 .clickable(enabled = !busy) {
-                    val info = Photo.infoFrom(GpsEngine.state.value.fix, GpsEngine.best(), GpsEngine.heading.value, address, note)
+                    val info = Photo.infoFrom(GpsEngine.state.value.fix, GpsEngine.bestFix(), GpsEngine.heading.value, address, note)
                     if (info == null) { toast(ctx, "Waiting for GPS fix…"); return@clickable }
                     busy = true
                     capture.takePicture(ContextCompat.getMainExecutor(ctx), object : ImageCapture.OnImageCapturedCallback() {

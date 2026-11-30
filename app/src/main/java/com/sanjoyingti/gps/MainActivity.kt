@@ -110,6 +110,11 @@ class MainActivity : ComponentActivity() {
             granted.value = hasLocation()
         }
         LaunchedEffect(Unit) { if (!hasLocation()) launcher.launch(perms) }
+        // Automatic update check (at most every 6 hours, only when online)
+        LaunchedEffect(Unit) {
+            val last = Store.prefs().getLong("lastUpdateCheck", 0)
+            if (System.currentTimeMillis() - last > 6 * 3600_000L) Updater.check(ctx, silent = true)
+        }
         // Restart GPS once permission arrives
         var first by remember { mutableStateOf(true) }
         LaunchedEffect(granted.value) {
@@ -140,6 +145,7 @@ class MainActivity : ComponentActivity() {
             BottomBar(tab) { Nav.guide.value = null; Nav.tab.value = it }
         }
         edit?.let { p -> PlaceEditor(p) { Nav.edit.value = null } }
+        UpdateDialog()
     }
 
     @Composable

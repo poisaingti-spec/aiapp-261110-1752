@@ -22,8 +22,17 @@ import androidx.compose.runtime.mutableStateOf
 import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.sin
+import kotlin.math.sqrt
 
 data class SatInfo(val system: String, val used: Boolean, val cn0: Float, val l5: Boolean)
+
+/** The most precise position available right now. */
+data class PreciseFix(
+    val lat: Double, val lng: Double, val acc: Float, val alt: Double?,
+    val source: String, val samples: Int
+) {
+    val pt get() = Pt(lat, lng)
+}
 
 data class GpsState(
     val fix: Location? = null,
@@ -53,6 +62,9 @@ object GpsEngine {
     /** Estimated position from steps + compass while GPS is lost. */
     val deadReckon = mutableStateOf<Pt?>(null)
     val steps = mutableStateOf(0)
+    /** Automatic "precision lock": weighted average while you stand still. */
+    val lock = mutableStateOf<PreciseFix?>(null)
+    private val lockSamples = ArrayDeque<DoubleArray>()   // lat, lng, weight, alt(NaN if none)
 
     private var users = 0
     private var lm: LocationManager? = null
@@ -136,7 +148,17 @@ object GpsEngine {
         return ok
     }
 
+    /** Position from an external Bluetooth receiver (RTK etc.). */
+    fun onExternal(loc: Location) {
+        state.value = state.value.copy(fix = loc, fixElapsed = SystemClock.elapsedRealtime(),
+            firstFixMs = state.value.firstFixMs ?: (SystemClock.elapsedRealtime() - startTime))
+        deadReckon.value = null
+        addLockSample(loc)
+    }
+
     private fun onLoc(loc: Location, initial: Boolean = false) {
+        // An external RTK receiver is far more precise: ignore the phone chip while it is live.
+        if (ExternalGnss.fresh()) return
         val cur = state.value.fix
         val isGps = loc.provider == LocationManager.GPS_PROVIDER
         val curIsGpsFresh = cur != null && cur.provider == LocationManager.GPS_PROVIDER && state.value.ageSec() in 0..10
@@ -148,6 +170,7 @@ object GpsEngine {
         state.value = state.value.copy(fix = loc, fixElapsed = elapsed, firstFixMs = first)
         if (isGps && !initial) {
             deadReckon.value = null
+            addLockSample(loc)
             // Calibrate barometer with GPS altitude.
             val rb = rawBaro
             if (rb != null && loc.hasAltitude() && loc.hasAccuracy() && loc.accuracy < 15f) {
@@ -316,13 +339,67 @@ object GpsEngine {
         deadReckon.value = Pt(base.lat + dLat, base.lng + dLng)
     }
 
+    /**
+     * Averages fixes while the phone is still. Errors of single GPS readings jump around by a few
+     * metres; averaging minutes of readings cancels most of it. Moving resets the lock.
+     */
+    private fun addLockSample(loc: Location) {
+        if (!loc.hasAccuracy()) return
+        val acc = loc.accuracy.toDouble().coerceAtLeast(0.01)
+        val moving = loc.hasSpeed() && loc.speed > 0.7f
+        val cur = lock.value
+        val jump = cur != null && Geo.dist(cur.pt, Pt(loc.latitude, loc.longitude)) > maxOf(4.0, acc * 2.5, cur.acc * 3.0)
+        if (moving || jump) { lockSamples.clear(); lock.value = null }
+        // Skip readings far worse than the best we have
+        if (cur != null && acc > cur.acc * 6 && acc > 15) return
+        lockSamples.addLast(doubleArrayOf(loc.latitude, loc.longitude, 1.0 / (acc * acc),
+            if (loc.hasAltitude()) loc.altitude else Double.NaN))
+        while (lockSamples.size > 900) lockSamples.removeFirst()
+        if (moving || lockSamples.size < 5) return
+        var w = 0.0; var la = 0.0; var lo = 0.0; var aw = 0.0; var al = 0.0
+        for (s in lockSamples) {
+            w += s[2]; la += s[0] * s[2]; lo += s[1] * s[2]
+            if (!s[3].isNaN()) { aw += s[2]; al += s[3] * s[2] }
+        }
+        la /= w; lo /= w
+        var sq = 0.0
+        for (s in lockSamples) { val d = Geo.dist(Pt(s[0], s[1]), Pt(la, lo)); sq += d * d }
+        val spread = sqrt(sq / lockSamples.size)
+        // GPS errors are correlated for ~10 s, so count roughly one independent reading per 10 s.
+        val nEff = (lockSamples.size / 10.0).coerceAtLeast(1.0)
+        val single = sqrt(1.0 / (w / lockSamples.size))         // typical accuracy of one reading
+        var est = maxOf(spread, single * 0.5) / sqrt(nEff)
+        val floor = if (loc.provider == "external") 0.01 else 0.3
+        est = est.coerceAtLeast(floor)
+        val src = if (loc.provider == "external") "External receiver" else "Phone GPS"
+        lock.value = PreciseFix(la, lo, est.toFloat(), if (aw > 0) al / aw else null, src, lockSamples.size)
+    }
+
+    fun resetLock() { lockSamples.clear(); lock.value = null }
+
+    /** Best position: precision lock if it beats the live reading, else the live fix. */
+    fun bestFix(): PreciseFix? {
+        val f = state.value.fix
+        val dr = deadReckon.value
+        if (dr != null && f != null) return PreciseFix(dr.lat, dr.lng, 15f, null, "Step estimate", 0)
+        val l = lock.value
+        val liveAcc = f?.takeIf { it.hasAccuracy() }?.accuracy ?: Float.MAX_VALUE
+        if (l != null && l.samples >= 10 && l.acc < liveAcc && state.value.ageSec() in 0..10) return l
+        if (f == null) return null
+        val src = when (f.provider) { "external" -> "External receiver"; LocationManager.GPS_PROVIDER -> "Phone GPS"; else -> "Network (rough)" }
+        return PreciseFix(f.latitude, f.longitude, if (f.hasAccuracy()) f.accuracy else 50f,
+            if (f.hasAltitude()) f.altitude else null, src, 1)
+    }
+
     fun current(): Pt? = state.value.fix?.let { Pt(it.latitude, it.longitude) }
 
     /** Best guess right now: GPS fix, or the step estimate if GPS is lost. */
-    fun best(): Pt? = deadReckon.value ?: current()
+    fun best(): Pt? = bestFix()?.pt
 
     fun accuracyText(acc: Float?): String = when {
         acc == null -> "—"
+        acc < 0.1 -> "Centimetre (RTK)"
+        acc < 1 -> "Sub-metre"
         acc < 3 -> "Excellent"
         acc < 8 -> "Very good"
         acc < 20 -> "Good"

@@ -94,25 +94,42 @@ fun GpsScreen() {
 
             // Big coordinates card
             val f = st.fix
+            val ext by ExternalGnss.state
+            val bf = GpsEngine.bestFix()
             Card(Modifier.fillMaxWidth().padding(top = 10.dp), colors = CardDefaults.cardColors(containerColor = Navy)) {
                 Column(Modifier.padding(16.dp)) {
                     Text("LATITUDE", color = Gold, fontSize = 12.sp, letterSpacing = 2.sp)
                     SelectionContainer {
-                        Text(f?.let { String.format(Locale.US, "%.7f°", it.latitude) } ?: "—", color = Color.White,
-                            fontSize = 32.sp, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace)
+                        Text(bf?.let { String.format(Locale.US, "%.8f°", it.lat) } ?: "—", color = Color.White,
+                            fontSize = 30.sp, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace)
                     }
                     Spacer(Modifier.height(6.dp))
                     Text("LONGITUDE", color = Gold, fontSize = 12.sp, letterSpacing = 2.sp)
                     SelectionContainer {
-                        Text(f?.let { String.format(Locale.US, "%.7f°", it.longitude) } ?: "—", color = Color.White,
-                            fontSize = 32.sp, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace)
+                        Text(bf?.let { String.format(Locale.US, "%.8f°", it.lng) } ?: "—", color = Color.White,
+                            fontSize = 30.sp, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace)
                     }
-                    if (f != null && fmt != CoordFormat.DECIMAL) {
+                    if (bf != null && fmt != CoordFormat.DECIMAL) {
                         Spacer(Modifier.height(8.dp))
                         SelectionContainer {
-                            Text(Coords.format(fmt, f.latitude, f.longitude), color = Color(0xFFB3E5FC), fontSize = 18.sp, fontFamily = FontFamily.Monospace)
+                            Text(Coords.format(fmt, bf.lat, bf.lng), color = Color(0xFFB3E5FC), fontSize = 18.sp, fontFamily = FontFamily.Monospace)
                         }
                     }
+                    if (bf != null) {
+                        Spacer(Modifier.height(8.dp))
+                        Text(
+                            (if (bf.samples >= 10) "🎯 PRECISION LOCK  " else "📡 LIVE  ") +
+                                (if (bf.acc < 1f) String.format(Locale.US, "±%.0f cm", bf.acc * 100) else String.format(Locale.US, "±%.1f m", bf.acc)),
+                            color = if (bf.acc < 1f) Color(0xFF69F0AE) else if (bf.acc < 5f) Gold else Color(0xFFFF8A80),
+                            fontWeight = FontWeight.Bold, fontSize = 16.sp
+                        )
+                        Text(
+                            bf.source + if (bf.samples >= 10) " · averaged ${bf.samples} readings — keep the phone still" else
+                                " · stand still to lock a more precise point",
+                            color = Color(0xFFB0BEC5), fontSize = 12.sp
+                        )
+                    }
+                    if (ext.connected) Text("🛰️ " + ExternalGnss.summary() + " · corrections: " + ext.ntrip, color = Color(0xFFB3E5FC), fontSize = 12.sp)
                     dr?.let {
                         Spacer(Modifier.height(6.dp))
                         Text("👣 Estimated from steps: " + Coords.decimal(it.lat, it.lng), color = Gold, fontSize = 13.sp)
@@ -124,9 +141,10 @@ fun GpsScreen() {
             }
 
             // Details grid
-            val acc = f?.takeIf { it.hasAccuracy() }?.accuracy
+            val acc = bf?.acc
             Row(Modifier.fillMaxWidth()) {
-                Stat("Accuracy", acc?.let { String.format(Locale.US, "±%.1f m", it) } ?: "—", GpsEngine.accuracyText(acc), Modifier.weight(1f))
+                Stat("Accuracy", acc?.let { if (it < 1f) String.format(Locale.US, "±%.0f cm", it * 100) else String.format(Locale.US, "±%.1f m", it) } ?: "—",
+                    GpsEngine.accuracyText(acc), Modifier.weight(1f))
                 Stat("Altitude (GPS)", f?.takeIf { it.hasAltitude() }?.let { String.format(Locale.US, "%.0f m", it.altitude) } ?: "—",
                     baro?.let { String.format(Locale.US, "Barometer %.0f m", it) } ?: "", Modifier.weight(1f))
             }
@@ -154,14 +172,14 @@ fun GpsScreen() {
             // Actions
             SectionTitle("Actions")
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button({ f?.let { copy(ctx, Coords.decimal(it.latitude, it.longitude)) } }, Modifier.weight(1f), enabled = f != null) { Text("📋 Copy") }
-                Button({ f?.let { shareText(ctx, locationText(null, it.latitude, it.longitude, if (it.hasAltitude()) it.altitude else null, acc)) } },
-                    Modifier.weight(1f), enabled = f != null) { Text("📤 Share") }
+                Button({ bf?.let { copy(ctx, String.format(Locale.US, "%.8f, %.8f", it.lat, it.lng)) } }, Modifier.weight(1f), enabled = bf != null) { Text("📋 Copy") }
+                Button({ bf?.let { shareText(ctx, locationText(null, it.lat, it.lng, it.alt, it.acc)) } },
+                    Modifier.weight(1f), enabled = bf != null) { Text("📤 Share") }
             }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 6.dp)) {
-                Button({ f?.let { Nav.saveHere(Pt(it.latitude, it.longitude), acc = acc, alt = if (it.hasAltitude()) it.altitude else null) } },
-                    Modifier.weight(1f), enabled = f != null, colors = ButtonDefaults.buttonColors(containerColor = GoodGreen)) { Text("⭐ Save location") }
-                Button({ f?.let { Nav.showOnMap(Pt(it.latitude, it.longitude)) } }, Modifier.weight(1f), enabled = f != null) { Text("🗺️ On map") }
+                Button({ bf?.let { Nav.saveHere(it.pt, acc = it.acc, alt = it.alt) } },
+                    Modifier.weight(1f), enabled = bf != null, colors = ButtonDefaults.buttonColors(containerColor = GoodGreen)) { Text("⭐ Save location") }
+                Button({ bf?.let { Nav.showOnMap(it.pt) } }, Modifier.weight(1f), enabled = bf != null) { Text("🗺️ On map") }
             }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 6.dp)) {
                 OutlinedButton({ averaging = !averaging }, Modifier.weight(1f)) { Text(if (averaging) "Stop averaging" else "🎯 Precision mode") }
@@ -174,9 +192,7 @@ fun GpsScreen() {
                 else toast(ctx, if (GpsEngine.refreshAssistData()) "Satellite data refreshed — offline fixes will be faster" else "This phone refreshes it automatically")
             }, Modifier.fillMaxWidth().padding(top = 6.dp)) { Text("⚡ Speed up offline fixes (needs internet once)") }
 
-            Text("Works with mobile data and Wi-Fi OFF: the phone's GPS chip listens to satellites directly. " +
-                "Accuracy is usually 2–10 m under open sky; dual-frequency phones can reach ~1–3 m.",
-                fontSize = 12.sp, color = Color.Gray, modifier = Modifier.padding(vertical = 10.dp))
+            PrecisionHelp()
         }
     }
 }
@@ -245,3 +261,19 @@ private fun AvgResult(samples: MutableList<Triple<Double, Double, Float>>, start
             }
         }
     }
+
+@Composable
+private fun PrecisionHelp() {
+    Card(Modifier.fillMaxWidth().padding(vertical = 10.dp), colors = CardDefaults.cardColors(containerColor = Color(0xFFE8F5E9))) {
+        Column(Modifier.padding(12.dp)) {
+            Text("🎯 How to get the most precise position", fontWeight = FontWeight.Bold)
+            Text("1. Stand under open sky, away from buildings and trees.\n" +
+                "2. Hold still — the Precision lock averages readings and gets tighter every minute (best after 3–5 min).\n" +
+                "3. Tap ⚡ once while online so offline fixes start fast.\n" +
+                "4. For centimetre accuracy (land survey), connect an RTK GPS receiver in Tools › High-precision receiver.",
+                fontSize = 13.sp)
+            Text("Works with mobile data and Wi-Fi OFF. Phone GPS alone: about 1–5 m live, often under 1 m after locking. " +
+                "RTK receiver: about 2 cm.", fontSize = 12.sp, color = Color.Gray, modifier = Modifier.padding(top = 4.dp))
+        }
+    }
+}

@@ -36,9 +36,9 @@ data class StampInfo(
 object Photo {
     const val FOLDER = "Sanjoy Ingti GPS"
 
-    fun infoFrom(loc: Location?, best: Pt?, heading: Float?, address: String?, note: String): StampInfo? {
-        val p = best ?: loc?.let { Pt(it.latitude, it.longitude) } ?: return null
-        return StampInfo(p.lat, p.lng, loc?.takeIf { it.hasAltitude() }?.altitude, loc?.takeIf { it.hasAccuracy() }?.accuracy,
+    fun infoFrom(loc: Location?, best: PreciseFix?, heading: Float?, address: String?, note: String): StampInfo? {
+        if (best == null) return null
+        return StampInfo(best.lat, best.lng, best.alt ?: loc?.takeIf { it.hasAltitude() }?.altitude, best.acc,
             heading, System.currentTimeMillis(), address, note)
     }
 
@@ -75,11 +75,11 @@ object Photo {
         val unit = min(w, h) / 36f
         val date = SimpleDateFormat("dd MMM yyyy  hh:mm:ss a  (zzz)", Locale.US).format(Date(s.time))
         val lines = ArrayList<String>()
-        lines += String.format(Locale.US, "Lat %.6f°   Long %.6f°", s.lat, s.lng)
+        lines += String.format(Locale.US, "Lat %.7f°   Long %.7f°", s.lat, s.lng)
         lines += Coords.dms(s.lat, true) + "   " + Coords.dms(s.lng, false)
         val extra = ArrayList<String>()
         s.alt?.let { extra += String.format(Locale.US, "Alt %.0f m", it) }
-        s.acc?.let { extra += String.format(Locale.US, "±%.0f m", it) }
+        s.acc?.let { extra += if (it < 1f) String.format(Locale.US, "±%.0f cm", it * 100) else String.format(Locale.US, "±%.1f m", it) }
         s.heading?.let { extra += String.format(Locale.US, "Facing %.0f° %s", it, Geo.compassName(it)) }
         extra += "Plus " + Coords.plusCode(s.lat, s.lng)
         lines += extra.joinToString("   ")

@@ -108,10 +108,9 @@ fun SavedScreen() {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text("⭐ Saved places (${Store.places.size})", fontWeight = FontWeight.Bold, fontSize = 18.sp, modifier = Modifier.weight(1f).padding(top = 8.dp))
                 TextButton({
-                    val f = st.fix
-                    if (f == null) toast(ctx, "Waiting for GPS…")
-                    else Nav.saveHere(Pt(f.latitude, f.longitude), acc = if (f.hasAccuracy()) f.accuracy else null,
-                        alt = if (f.hasAltitude()) f.altitude else null)
+                    val b = GpsEngine.bestFix()
+                    if (b == null) toast(ctx, "Waiting for GPS…")
+                    else Nav.saveHere(b.pt, acc = b.acc, alt = b.alt)
                 }) { Text("➕ Here") }
                 TextButton({ Nav.saveHere(me ?: Pt(0.0, 0.0), "Typed location") }) { Text("➕ Coords") }
             }

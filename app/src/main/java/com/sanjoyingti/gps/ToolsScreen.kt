@@ -82,13 +82,81 @@ fun ToolsScreen() {
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
         BrandHeader(compact = true)
         Column(Modifier.padding(12.dp)) {
+            ReceiverSection()
             TrackSection()
             AlertsSection()
             SosSection()
             OfflineMapsSection()
             SettingsSection()
             BackupSection()
+            UpdateSection()
             About()
+        }
+    }
+}
+
+@Composable
+private fun ReceiverSection() {
+    val ctx = LocalContext.current
+    val ext by ExternalGnss.state
+    var devices by remember { mutableStateOf<List<android.bluetooth.BluetoothDevice>>(emptyList()) }
+    val n0 = remember { ExternalGnss.loadNtrip() }
+    var host by remember { mutableStateOf(n0.host) }
+    var port by remember { mutableStateOf(n0.port.toString()) }
+    var mount by remember { mutableStateOf(n0.mount) }
+    var user by remember { mutableStateOf(n0.user) }
+    var pass by remember { mutableStateOf(n0.pass) }
+    fun btAllowed() = android.os.Build.VERSION.SDK_INT < 31 ||
+        androidx.core.content.ContextCompat.checkSelfPermission(ctx, android.Manifest.permission.BLUETOOTH_CONNECT) ==
+        android.content.pm.PackageManager.PERMISSION_GRANTED
+    val perm = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
+        if (ok) devices = ExternalGnss.pairedDevices() else toast(ctx, "Bluetooth permission needed")
+    }
+    SectionTitle("🎯 High-precision receiver (RTK, ±2 cm)")
+    Card(Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(12.dp)) {
+            Text("A phone's own GPS can't reach centimetres. For survey-grade precision, pair an RTK GPS receiver " +
+                "(e.g. ArduSimple, Emlid Reach, Bad Elf) in phone Bluetooth settings, then connect it here.", fontSize = 12.sp, color = Color.Gray)
+            Text("Status: " + ext.status + (ext.device?.let { " ($it)" } ?: ""), fontWeight = FontWeight.Medium,
+                color = if (ext.quality == 4) GoodGreen else Navy2, modifier = Modifier.padding(top = 4.dp))
+            if (ext.connected) {
+                Text(ExternalGnss.summary(), fontSize = 13.sp)
+                OutlinedButton({ ExternalGnss.disconnect() }) { Text("Disconnect") }
+            } else {
+                OutlinedButton({
+                    if (btAllowed()) {
+                        devices = ExternalGnss.pairedDevices()
+                        if (devices.isEmpty()) toast(ctx, "No paired devices — pair the receiver in Bluetooth settings first")
+                    } else perm.launch(android.Manifest.permission.BLUETOOTH_CONNECT)
+                }) { Text("🔵 Choose paired receiver") }
+                devices.forEach { d ->
+                    TextButton({ ExternalGnss.connect(d); devices = emptyList() }) { Text("Connect: " + ExternalGnss.deviceName(d)) }
+                }
+            }
+            HorizontalDivider(Modifier.padding(vertical = 8.dp))
+            Text("RTK corrections (NTRIP)", fontWeight = FontWeight.Medium)
+            Text("Needs internet. Free option: rtk2go.com (user = your email, password = none). Or your state's CORS / a paid service.",
+                fontSize = 12.sp, color = Color.Gray)
+            OutlinedTextField(host, { host = it }, label = { Text("Caster host") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+            Row {
+                OutlinedTextField(port, { port = it }, label = { Text("Port") }, singleLine = true, modifier = Modifier.weight(1f))
+                OutlinedTextField(mount, { mount = it }, label = { Text("Mountpoint") }, singleLine = true, modifier = Modifier.weight(2f).padding(start = 6.dp))
+            }
+            Row {
+                OutlinedTextField(user, { user = it }, label = { Text("User") }, singleLine = true, modifier = Modifier.weight(1f))
+                OutlinedTextField(pass, { pass = it }, label = { Text("Password") }, singleLine = true, modifier = Modifier.weight(1f).padding(start = 6.dp))
+            }
+            Text("Corrections: " + ext.ntrip + if (ext.ntripBytes > 0) String.format(Locale.US, " · %.1f KB", ext.ntripBytes / 1024.0) else "",
+                fontSize = 13.sp, modifier = Modifier.padding(top = 4.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button({
+                    val n = ExternalGnss.Ntrip(host, port.toIntOrNull() ?: 2101, mount, user, pass)
+                    ExternalGnss.saveNtrip(n)
+                    if (!ext.connected) toast(ctx, "Connect the receiver first")
+                    else ExternalGnss.startNtrip(n)
+                }) { Text("▶ Start corrections") }
+                OutlinedButton({ ExternalGnss.stopNtrip() }) { Text("Stop") }
+            }
         }
     }
 }
@@ -351,6 +419,31 @@ private fun BackupSection() {
                 if (p == null) toast(ctx, "Waiting for GPS…")
                 else shareText(ctx, "📍 I'm here now:\n" + locationText(null, p.lat, p.lng))
             }, Modifier.padding(top = 6.dp)) { Text("📡 Share my current location") }
+        }
+    }
+}
+
+@Composable
+private fun UpdateSection() {
+    val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val st by Updater.state
+    SectionTitle("🔄 App updates")
+    Card(Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(12.dp)) {
+            Text("Installed version: v" + Updater.versionName(ctx), fontWeight = FontWeight.Medium)
+            when (val s = st) {
+                is Updater.S.Downloading -> {
+                    val p = if (s.total > 0) s.done.toFloat() / s.total else 0f
+                    androidx.compose.material3.LinearProgressIndicator(progress = { p }, modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp))
+                    Text(String.format(Locale.US, "Downloading %s … %d%%", s.r.name, (p * 100).toInt()), fontSize = 12.sp)
+                }
+                is Updater.S.Available -> Text("New version available: ${s.r.name}", color = GoodGreen, fontSize = 13.sp)
+                is Updater.S.Ready -> Text("${s.r.name} downloaded — ready to install", color = GoodGreen, fontSize = 13.sp)
+                is Updater.S.UpToDate -> Text("✅ Up to date", fontSize = 13.sp, color = Color.Gray)
+                else -> Text("The app also checks automatically when you're online.", fontSize = 12.sp, color = Color.Gray)
+            }
+            Button({ scope.launch { Updater.check(ctx, silent = false) } }, Modifier.padding(top = 6.dp)) { Text("🔄 Check for updates") }
         }
     }
 }
