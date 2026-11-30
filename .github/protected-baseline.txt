@@ -73,9 +73,6 @@ builder/ProjectTemplate.kt|release-gating|97b54935177a
 builder/ProjectTemplate.kt|test-before-handover|a97003b20dac
 builder/ProjectTemplate.kt|test-before-handover|bd41a612cc95
 builder/ProjectTemplate.kt|toolchain-guard|2ac3389c0358
-chat/ChatScreen.kt|ai-helper in every tab|abe8c02d99b9
-chat/ChatScreen.kt|ai-helper in every tab|b6dd9701b788
-chat/ChatScreen.kt|ai-helper in every tab|b7d0c4724b7a
 chat/ChatViewModel.kt|ai-helper|eaa63b3eac9b
 chat/ChatViewModel.kt|apk-toolkit in every tab|070d6b68d8e1
 chat/ChatViewModel.kt|apk-toolkit in every tab|960bd5746b61

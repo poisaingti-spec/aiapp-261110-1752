@@ -250,8 +250,6 @@ fun ChatScreen(
                         onNew = { vm.newChat(vm.chatProject.takeIf { vm.messages.isEmpty() }); input = "" },
                         onProject = onOpenProject,
                     )
-                    // All modes deliberately reuse this same ChatScreen: composer, attachments, tools, history and menus stay available.
-                    if (com.arin.selffix.Team.setting(androidx.compose.ui.platform.LocalContext.current)) GodmodeModePicker(vm)
                     // Real usage, at the top (away from the message box).
                     Box(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 2.dp)) { com.arin.claudecode.UsageBar(vm) }
                 }
@@ -297,42 +295,6 @@ fun ChatScreen(
                 }
             }
         }
-    }
-}
-
-@Composable
-private fun GodmodeModePicker(vm: ChatViewModel) {
-    val modes = com.arin.selffix.GodmodeMode.entries
-    val ctx = androidx.compose.ui.platform.LocalContext.current
-    var solo by remember { mutableStateOf(com.arin.selffix.Team.arinSolo(ctx)) }
-    val arinSolo = solo && vm.godmodeMode == com.arin.selffix.GodmodeMode.ARIN
-    Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 2.dp)) {
-        Row(
-            Modifier.fillMaxWidth().horizontalScroll(androidx.compose.foundation.rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            modes.forEach { mode ->
-                AssistChip(
-                    onClick = { vm.selectGodmodeMode(mode) },
-                    label = { Text((if (vm.godmodeMode == mode) "✓ " else "") + mode.label, maxLines = 1) },
-                )
-            }
-        }
-        if (vm.godmodeMode == com.arin.selffix.GodmodeMode.ARIN) {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Text("Only ${vm.modelLabel()} (no helper or middle worker)", style = MaterialTheme.typography.labelMedium, modifier = Modifier.weight(1f))
-                androidx.compose.material3.Switch(solo, { solo = it; com.arin.selffix.Team.setArinSolo(ctx, it) })
-            }
-        }
-        Text(
-            if (arinSolo) "Only your selected model works in Arin mode: no G0DM0D3, no middle worker, no helper." else
-            if (vm.godmodeMode == com.arin.selffix.GodmodeMode.STANDALONE) "G0DM0D3 is the main model: it takes your message, directs its two models (middle model and helper) and answers you." else vm.godmodeMode.subtitle + " · Main model: ${vm.modelLabel()} directs, inspects, checks and builds; G0DM0D3's two models do all the heavy work.",
-            style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis,
-        )
     }
 }
 
@@ -435,7 +397,6 @@ private fun TopBar(vm: ChatViewModel, onMenu: () -> Unit, onNew: () -> Unit, onP
                 }
             }
         }
-        com.arin.selffix.AiHelperButton(vm, hasInput = true) // ARIN-PROTECTED: ai-helper in every tab
         if (vm.messages.isNotEmpty()) ChatMenu(vm)
         IconButton(onClick = onNew) { Icon(Icons.Filled.Create, contentDescription = "New chat") }
     }
@@ -875,7 +836,6 @@ private fun ChatMenu(vm: ChatViewModel) {
     var open by remember { mutableStateOf(false) }
     var info by remember { mutableStateOf(false) }
     var confirmClearAll by remember { mutableStateOf(false) }
-    val helperFlow = com.arin.selffix.rememberAiHelperFlow()
     Box {
         IconButton(onClick = { open = true }) {
             Icon(Icons.Filled.MoreVert, contentDescription = "Chat options")
@@ -903,16 +863,12 @@ private fun ChatMenu(vm: ChatViewModel) {
             })
             DropdownMenuItem(text = { Text("Chat info") }, onClick = { open = false; info = true })
             androidx.compose.material3.HorizontalDivider()
-            // AI helper: on/off, and Talk to Claude, ChatGPT, Gemini or a Custom API model, in every tab.
-            com.arin.selffix.AiHelperMenuItems(vm, helperFlow, close = { open = false }) // ARIN-PROTECTED: ai-helper in every tab
-            androidx.compose.material3.HorizontalDivider()
             DropdownMenuItem(
                 text = { Text("Clear all chats", color = MaterialTheme.colorScheme.error) },
                 onClick = { open = false; confirmClearAll = true },
             )
         }
     }
-    com.arin.selffix.AiHelperDialogs(vm, helperFlow, intoChat = true) // ARIN-PROTECTED: ai-helper in every tab
     if (confirmClearAll) {
         androidx.compose.material3.AlertDialog(
             onDismissRequest = { confirmClearAll = false },

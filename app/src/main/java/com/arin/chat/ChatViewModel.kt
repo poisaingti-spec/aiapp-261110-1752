@@ -220,18 +220,6 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
     val memories = mutableStateListOf<Memory>()
 
     // ---- Settings ----
-    var godmodeMode by mutableStateOf(com.arin.selffix.GodmodeModeStore.get(app))
-        private set
-
-    fun selectGodmodeMode(mode: com.arin.selffix.GodmodeMode) {
-        com.arin.selffix.GodmodeModeStore.set(getApplication(), mode)
-        godmodeMode = mode
-        notice = when (mode) {
-            com.arin.selffix.GodmodeMode.ARIN -> "Arin Mode: ${modelLabel()} directs, inspects, checks and builds; G0DM0D3's two models do all the heavy work."
-            com.arin.selffix.GodmodeMode.STANDALONE -> "G0DM0D3 Mode: G0DM0D3 is the main model. It takes your message, directs its two models (middle model and helper) and answers you."
-            com.arin.selffix.GodmodeMode.HYBRID -> "Hybrid Mode: ${modelLabel()} directs, inspects, checks and builds; G0DM0D3's two models do all the heavy work."
-        }
-    }
 
     var provider by mutableStateOf(settings.provider)
         private set
@@ -3349,7 +3337,6 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         val userSaid = history.lastOrNull { it.fromUser }?.text.orEmpty()
         val hasChatBuild = history.any { !it.fromUser && (it.text.startsWith("🛠️") || it.text.startsWith("⚠️ **The build")) }
         val app = getApplication<Application>()
-        val operatingMode = com.arin.selffix.GodmodeRouting.current(app)
         val godmodeGateway = com.arin.selffix.Team.godmode(app)
         // Each chat runs its own reply; others keep going in the background.
         // With the AI helper switched on, it helps the model from the start to the end of every reply.
@@ -3487,38 +3474,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                 // The files the person uploaded in this chat: the helper can read them too.
                 val chatFiles = history.flatMap { it.attachments }.takeLast(12)
                 var searches = 0
-                // G0DM0D3 mode: G0DM0D3 is the manager and answers itself. It instructs its two models (middle model and
-                // helper) from the person's request and returns their final work; the main model is not used here.
-                if (godmodeGateway && operatingMode == com.arin.selffix.GodmodeMode.STANDALONE) {
-                    val lastAsk = history.lastOrNull { it.fromUser }
-                    val request = userSaid.ifBlank { lastAsk?.text.orEmpty() }
-                    val earlier = history.dropLast(1).lastOrNull { !it.fromUser }?.text.orEmpty()
-                    val files = lastAsk?.attachments.orEmpty()
-                    val task = buildString {
-                        appendLine("REQUEST TO FULFIL (follow it exactly, completely and in the same language):")
-                        appendLine(request.take(12_000))
-                        files.forEach { a ->
-                            appendLine()
-                            appendLine("ATTACHED FILE ${a.name}" + if (a.text.isBlank()) " (no readable text)" else ":")
-                            if (a.text.isNotBlank()) appendLine(a.text.take(8_000))
-                        }
-                        if (earlier.isNotBlank()) {
-                            appendLine()
-                            appendLine("G0DM0D3'S PREVIOUS ANSWER IN THIS CHAT (for follow-up requests):")
-                            appendLine(Prompt.clean(earlier).take(6_000))
-                        }
-                    }
-                    run.who = "G0DM0D3"
-                    run.status = "G0DM0D3 is instructing its two models"
-                    val wr = com.arin.selffix.Worker.runDetailed(app, task, "G0DM0D3", tab = run.chat) { w, s -> run.who = w; run.status = s }
-                    run.status = null
-                    answer = if (wr.ok) wr.text else if (wr.attempts.isEmpty()) {
-                        val ready = com.arin.selffix.Worker.teamReady(app)
-                        "G0DM0D3 couldn't start: it needs at least **two** models in its team (or two downloaded offline models).\n\n" +
-                            "**Ready now (${ready.size}):** " + (if (ready.isEmpty()) "none" else ready.joinToString("; ")) + "\n\n" +
-                            "Add one more in Settings → Worker Mode: **+ Add worker** (a middle model) or **+ Add helper**."
-                    } else "G0DM0D3 couldn't complete this: ${wr.summary()}"
-                } else while (true) {
+                while (true) {
                     // ARIN-PROTECTED: the AI helper guides the model from start to end — a plan before the first step, and
                     // after every step's result the next move (every error is solved one by one: the model asks, the helper
                     // gives the solution). Only the model writes to the person.
@@ -4194,13 +4150,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                             run.liveText = ""
                             continue
                         }
-                        // Standalone mode is enforced in code as well as in the system prompt: if the main model did not emit
-                        // an ask_worker tag, it still prepares a filtered brief and sends the request through G0DM0D3 once.
-                        val activeGodmodeMode = operatingMode
-                        val hybridNeedsManager = activeGodmodeMode == com.arin.selffix.GodmodeMode.HYBRID &&
-                            (userSaid.length > 500 || Regex("(?i)\\b(build|code|implement|debug|investigate|research|compare|integrate|refactor|architecture|plan|analy[sz]e)\\b").containsMatchIn(userSaid))
-                        val standaloneNeedsManager = activeGodmodeMode == com.arin.selffix.GodmodeMode.STANDALONE
-                        if ((standaloneNeedsManager || hybridNeedsManager || helperTalk) && workerAsks == 0 && !standaloneOrchestrated) {
+                        if (helperTalk && workerAsks == 0 && !standaloneOrchestrated) {
                             standaloneOrchestrated = true
                             run.status = "$bossName is preparing the private task brief for G0DM0D3…"
                             val managed = askThroughGodmodeGateway(
@@ -4307,7 +4257,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                             "\n\n⚠️ **Stopped:** ${failure!!.take(300)}",
                         thinking = thinking.toString(),
                         thoughtSeconds = seconds,
-                        by = if (godmodeGateway && operatingMode == com.arin.selffix.GodmodeMode.STANDALONE) "G0DM0D3" else com.arin.selffix.Worker.nice(m),
+                        by = com.arin.selffix.Worker.nice(m),
                         sources = sources,
                         commands = ran.toList(),
                         media = foundMedia.toList(),
@@ -4320,7 +4270,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                         text = shown.ifBlank { if (ran.isNotEmpty()) "Ran ${ran.size} command${if (ran.size == 1) "" else "s"}." else "(Stopped)" },
                         thinking = thinking.toString(),
                         thoughtSeconds = seconds,
-                        by = if (godmodeGateway && operatingMode == com.arin.selffix.GodmodeMode.STANDALONE) "G0DM0D3" else com.arin.selffix.Worker.nice(m),
+                        by = com.arin.selffix.Worker.nice(m),
                         sources = sources,
                         commands = ran.toList(),
                         media = foundMedia.toList(),

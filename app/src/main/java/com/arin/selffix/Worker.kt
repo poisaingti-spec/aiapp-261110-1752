@@ -58,7 +58,6 @@ object Worker {
     /** What the boss is told in chat when worker mode is on. */
     fun instructions(c: Context): String {
         if (!on(c)) return ""
-        if (Team.godmode(c)) return GodmodeRouting.mainModelInstructions(GodmodeRouting.current(c))
         return instructionsText(names(c))
     }
 
@@ -240,9 +239,7 @@ object Worker {
         // person's own words: those go only to the main model).
         val (task, did, hidden) = Delegation.gateFull(c, "worker", task0, tab, project, requirements, ownerTexts)
         val started = System.currentTimeMillis()
-        val r = if (Team.godmode(c)) {
-            keepOfflineModel(c) { GodmodeMiddle.run(c, task, boss, tab.ifBlank { did }, ownerTexts, onStatus) }
-        } else runInner(c, task, boss, system, tab.ifBlank { did }, onStatus)
+        val r = runInner(c, task, boss, system, tab.ifBlank { did }, onStatus)
         Delegation.finish(c, did, when { r.ok -> "done"; r.verdict.kind.refusal -> "refused"; else -> "failed" },
             who = r.who.ifBlank { r.attempts.lastOrNull()?.who.orEmpty() }, role = "worker", verdict = r.verdict,
             ms = System.currentTimeMillis() - started,

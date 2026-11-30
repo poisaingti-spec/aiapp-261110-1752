@@ -1345,9 +1345,6 @@ class BuildAgent(
         val pool = if (workerOn()) workerTargets() + moreHelperWriters() + listOfNotNull(helperWriter()) else emptyList()
         if (workerOn() && pool.isEmpty()) throw IllegalStateException("Worker mode is on, but no worker or helper can be reached " +
             "(check their keys or sign-in in Settings → Credit saver). Your main model doesn't write code in worker mode, to save its credit.")
-        if (!workerOn() && context?.let { com.arin.selffix.Team.godmode(it) } == true) throw IllegalStateException(
-            "G0DM0D3's two models do all the coding: set up a middle model and a helper in Settings → Worker Mode (or download two offline " +
-                "models). Your main model only directs, inspects, checks the source code and builds.")
         // ARIN-PROTECTED: owner-words-only-to-main — workers get the main model's brief, never the owner's text or files.
         val toWorkers = pool.isNotEmpty()
         val working = mutableListOf(
@@ -1366,20 +1363,7 @@ class BuildAgent(
             // model starts again WITH the direction (not queued for later).
             val steeredNow = try { resilient(
                 attempt = { model ->
-                    if (target.worker) {
-                        kotlinx.coroutines.flow.flow {
-                            val delegatedTask = working.joinToString("\n\n") { it.text }
-                            val middle = com.arin.selffix.keepOfflineModel(context!!) { com.arin.selffix.GodmodeMiddle.run(
-                                context!!, delegatedTask, bossName(), "$buildTab|build:$memKey", ownerTexts(),
-                            ) { who, status -> step(BuildEvent.Kind.THINKING, status.take(220)) } }
-                            if (middle.verdict.kind.refusal) {
-                                val refusal = middle.attempts.lastOrNull()?.raw.orEmpty().ifBlank { middle.verdict.reason }
-                                emit(refusal)
-                            } else if (!middle.ok) {
-                                throw IllegalStateException(middle.verdict.reason.ifBlank { "G0DM0D3 orchestration failed" })
-                            } else emit(middle.text)
-                        }
-                    } else streamModel(target.provider, target.key, model, working.toList(), system, target.endpoint,
+                    streamModel(target.provider, target.key, model, working.toList(), system, target.endpoint,
                         conv = "$buildTab|build:$memKey")
                 },
                 model = target.model,
