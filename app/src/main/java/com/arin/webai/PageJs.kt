@@ -26,8 +26,11 @@ object PageJs {
     }
 
     /**
-     * Gives the file to the page: (1) the site's own upload field, else (2) pasted — or dropped — into the chat box.
-     * Returns "input", "pasted", "dropped", or "ignored"/"nobox"/"error:…" when the site took no file.
+     * Gives the file to the page: (1) the site's own upload field (found anywhere on the page), else (2) pasted — or
+     * dropped — into the chat box the owner tapped (focused) just before attaching — never a guess at which box.
+     * Returns "input", "pasted", "dropped", "mismatch" (an upload field exists but won't take this file type),
+     * "needsfocus" (there's a chat box on the page, but the owner didn't tap it first), "nobox" (no chat box at
+     * all), "ignored", or "error:…".
      */
     suspend fun giveFile(w: WebView, bytes: ByteArray, name: String, mime: String): String {
         eval(w, "window.__arinFile=[];'ok'")
@@ -54,7 +57,17 @@ object PageJs {
                 inp.dispatchEvent(new Event('input',{bubbles:true})); inp.dispatchEvent(new Event('change',{bubbles:true}));
                 return 'input';
               }
-              var box = __arinTarget(); if (!box) return inputs.length ? 'mismatch' : 'nobox';
+              if (inputs.length) return 'mismatch';
+              // No native upload field: the file can only go into the chat box the owner tapped — never a guess at
+              // which box on the page is the right one.
+              var box = document.activeElement;
+              function visible(e){ var r=e.getBoundingClientRect(); return r.width>0 && r.height>0 && !e.disabled && !e.readOnly; }
+              function okBox(e){ return e && (e.isContentEditable || e.tagName==='TEXTAREA' || e.getAttribute('role')==='textbox' ||
+                (e.tagName==='INPUT' && /^(text|search)?$/i.test(e.type||''))) && visible(e); }
+              if (!okBox(box)) {
+                var anyBox = document.querySelector('textarea,[contenteditable=""],[contenteditable="true"],[role="textbox"]');
+                return anyBox ? 'needsfocus' : 'nobox';
+              }
               box.focus();
               var p = new ClipboardEvent('paste', {clipboardData: dt(), bubbles:true, cancelable:true});
               box.dispatchEvent(p); if (p.defaultPrevented) return 'pasted';

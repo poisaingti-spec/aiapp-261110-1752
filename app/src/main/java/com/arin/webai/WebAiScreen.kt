@@ -37,6 +37,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
@@ -64,6 +65,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -182,7 +184,16 @@ internal fun SitePage(site: WebAiSite, onClose: () -> Unit) {
     var desktop by remember { mutableStateOf(WebAiStore.desktop(ctx, site)) }
     var popup by remember { mutableStateOf<WebView?>(null) }
     var popupTitle by remember { mutableStateOf("") }
+    // A full address bar: this is a real browser tab, not limited to the site it was opened from — the owner can
+    // type or search any address and navigate anywhere, inside this site's own sign-in storage.
+    var address by remember { mutableStateOf(site.url) }
+    var addressFocused by remember { mutableStateOf(false) }
+    var canGoForward by remember { mutableStateOf(false) }
     fun toast(s: String) = Toast.makeText(ctx, s, Toast.LENGTH_LONG).show()
+    fun go(raw: String) {
+        val u = WebAiText.normalizeUrl(raw) ?: "https://www.google.com/search?q=" + Uri.encode(raw.trim())
+        web?.loadUrl(u)
+    }
     fun closePopup() { popup?.let { runCatching { it.stopLoading(); it.destroy() } }; popup = null; popupTitle = "" }
     // The site's own upload button: the phone's file picker.
     val siteChooser = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { r ->
@@ -213,6 +224,7 @@ internal fun SitePage(site: WebAiSite, onClose: () -> Unit) {
             },
             closeWindow = { closePopup() },
             imageLongPress = { saveImage = it },
+            urlChanged = { w, url -> if (!addressFocused) address = url; canGoForward = w.canGoForward() },
         )
     }
 
@@ -272,18 +284,25 @@ internal fun SitePage(site: WebAiSite, onClose: () -> Unit) {
         if (bytes == null) { busy = null; toast("That file is too big to hand to a web page (over 30 MB). Trying it as text instead."); asText(uri); return }
         val before = PageJs.previewCount(w)
         val r = PageJs.giveFile(w, bytes, name, mime)
-        if (r == "input" || r == "pasted" || r == "dropped") {
-            // Check it really shows in the chat box (the file's name or a preview), for up to 4 s.
-            busy = "Checking the chat box…"
-            var shown = false
-            repeat(8) { if (!shown) { kotlinx.coroutines.delay(500); shown = PageJs.fileShown(w, name.take(14), before) } }
-            busy = null
-            if (shown) toast("\"$name\" is in the chat box — check it and tap the site's send button.")
-            else attachAsk = uri   // didn't see it: ask whether to put its text in instead
-        } else {
-            busy = null
-            toast(if (r == "mismatch") "${site.name} doesn't take this file type, so its text goes in instead." else "${site.name} has no file upload here, so the file's text goes in instead.")
-            asText(uri)
+        when (r) {
+            "input", "pasted", "dropped" -> {
+                // Check it really shows in the chat box (the file's name or a preview), for up to 4 s.
+                busy = "Checking the chat box…"
+                var shown = false
+                repeat(8) { if (!shown) { kotlinx.coroutines.delay(500); shown = PageJs.fileShown(w, name.take(14), before) } }
+                busy = null
+                if (shown) toast("\"$name\" is in the chat box — check it and tap the site's send button.")
+                else attachAsk = uri   // didn't see it: ask whether to put its text in instead
+            }
+            "needsfocus" -> {
+                busy = null
+                toast("Tap the site's chat box first (so Arin knows exactly where it goes), then attach \"$name\" again.")
+            }
+            else -> {
+                busy = null
+                toast(if (r == "mismatch") "${site.name} doesn't take this file type, so its text goes in instead." else "${site.name} has no file upload here, so the file's text goes in instead.")
+                asText(uri)
+            }
         }
     }
 
@@ -308,6 +327,29 @@ internal fun SitePage(site: WebAiSite, onClose: () -> Unit) {
                     }) { Text(if (desktop) "Mobile" else "Desktop") }
                 },
             )
+            // A real browser address bar: type or search any address — not only the site this tab was opened from —
+            // and it loads right here, inside this tab's own sign-in storage.
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                IconButton(onClick = { web?.takeIf { it.canGoForward() }?.goForward() }, enabled = canGoForward) {
+                    Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = "Forward")
+                }
+                OutlinedTextField(
+                    value = address,
+                    onValueChange = { address = it },
+                    modifier = Modifier.weight(1f).onFocusChanged { focus ->
+                        addressFocused = focus.isFocused
+                        if (!focus.isFocused) web?.url?.let { address = it }
+                    },
+                    singleLine = true,
+                    textStyle = MaterialTheme.typography.bodySmall,
+                    keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(imeAction = androidx.compose.ui.text.input.ImeAction.Go),
+                    keyboardActions = androidx.compose.foundation.text.KeyboardActions(onGo = { go(address) }),
+                )
+                TextButton(onClick = { go(address) }) { Text("Go") }
+            }
             if (progress in 1..99) LinearProgressIndicator(progress = { progress / 100f }, modifier = Modifier.fillMaxWidth())
             parts?.let { p ->
                 Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -396,6 +438,8 @@ internal class SiteHooks(
     val openWindow: (WebView) -> Unit,
     val closeWindow: () -> Unit,
     val imageLongPress: (String) -> Unit = {},
+    /** The page finished loading a new address (for an address bar; back/forward state). */
+    val urlChanged: (WebView, String) -> Unit = { _, _ -> },
 )
 
 /** The cookie store this page uses (its site's own when Android supports separate sign-ins). */
@@ -470,7 +514,9 @@ internal fun setUpSite(w: WebView, site: WebAiSite, desktop: Boolean, hooks: Sit
             }
             return true
         }
-        override fun onPageFinished(view: WebView, url: String) { cookies.flush(); view.evaluateJavascript(PageJs.DOWNLOAD_HOOK, null) }
+        override fun onPageFinished(view: WebView, url: String) {
+            cookies.flush(); view.evaluateJavascript(PageJs.DOWNLOAD_HOOK, null); hooks.urlChanged(view, url)
+        }
     }
     w.webChromeClient = object : WebChromeClient() {
         override fun onProgressChanged(view: WebView, newProgress: Int) { hooks.progress(newProgress) }
