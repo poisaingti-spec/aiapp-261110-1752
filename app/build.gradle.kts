@@ -5,27 +5,26 @@ plugins {
 }
 
 android {
-    namespace = "com.fakelocation.app"
+    namespace = "com.sanjoyingti.gps"
     compileSdk = 35
 
     defaultConfig {
-        applicationId = "com.fakelocation.app"
-        minSdk = 24
+        applicationId = "com.sanjoyingti.gpsgeotag"
+        // Android 5.0 and newer: works on practically every Android phone in use.
+        minSdk = 21
         targetSdk = 34
-        // Each build gets a higher version so it installs as an update.
         versionCode = (System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull() ?: 1)
         versionName = "1.${System.getenv("GITHUB_RUN_NUMBER") ?: "0"}"
     }
 
-    // One permanent signing key, so every new APK installs over the old one.
-    val ksFile = System.getenv("FAKELOC_KEYSTORE")?.let { file(it) }
+    val ksFile = System.getenv("GPSOFF_KEYSTORE")?.let { file(it) }
     signingConfigs {
         create("release") {
             if (ksFile != null && ksFile.exists()) {
                 storeFile = ksFile
-                storePassword = System.getenv("FAKELOC_KEY_PASS")
-                keyAlias = "fakelocation"
-                keyPassword = System.getenv("FAKELOC_KEY_PASS")
+                storePassword = System.getenv("GPSOFF_KEY_PASS")
+                keyAlias = "gpsoffline"
+                keyPassword = System.getenv("GPSOFF_KEY_PASS")
             }
         }
     }
@@ -53,14 +52,19 @@ dependencies {
     val composeBom = platform("androidx.compose:compose-bom:2024.10.01")
     implementation(composeBom)
     implementation("androidx.compose.ui:ui")
+    implementation("androidx.compose.foundation:foundation")
     implementation("androidx.compose.material3:material3")
-    implementation("androidx.compose.material:material-icons-core")
     implementation("androidx.core:core-ktx:1.13.1")
     implementation("androidx.activity:activity-compose:1.9.3")
     implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.8.7")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1")
-    // Map (OpenStreetMap, no API key needed)
+    // Map engine: pure Java, no Google services needed, runs on every Android phone
     implementation("org.osmdroid:osmdroid-android:6.1.20")
-    // Fused location mock (what WhatsApp, Google Maps etc. read)
-    implementation("com.google.android.gms:play-services-location:21.3.0")
+    // Camera for geotag photos
+    val camerax = "1.3.4"
+    implementation("androidx.camera:camera-core:$camerax")
+    implementation("androidx.camera:camera-camera2:$camerax")
+    implementation("androidx.camera:camera-lifecycle:$camerax")
+    implementation("androidx.camera:camera-view:$camerax")
+    implementation("androidx.exifinterface:exifinterface:1.3.7")
 }

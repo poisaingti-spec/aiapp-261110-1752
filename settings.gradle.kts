@@ -12,5 +12,5 @@ dependencyResolutionManagement {
         mavenCentral()
     }
 }
-rootProject.name = "FakeLocation"
+rootProject.name = "SanjoyIngtiGPS"
 include(":app")

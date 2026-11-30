@@ -21,16 +21,15 @@ jobs:
           gradle-version: 8.10.2
       - name: Signing key
         env:
-          KS_B64: ${{ secrets.FAKELOC_KEYSTORE_B64 }}
-          KS_PASS: ${{ secrets.FAKELOC_KEY_PASS }}
+          KS_B64: ${{ secrets.GPSOFF_KEYSTORE_B64 }}
+          KS_PASS: ${{ secrets.GPSOFF_KEY_PASS }}
         run: |
           if [ -n "$KS_B64" ]; then
             echo "$KS_B64" | base64 -d > "$RUNNER_TEMP/release.jks"
-            echo "FAKELOC_KEYSTORE=$RUNNER_TEMP/release.jks" >> "$GITHUB_ENV"
-            echo "FAKELOC_KEY_PASS=$KS_PASS" >> "$GITHUB_ENV"
-            echo "Using permanent signing key"
+            echo "GPSOFF_KEYSTORE=$RUNNER_TEMP/release.jks" >> "$GITHUB_ENV"
+            echo "GPSOFF_KEY_PASS=$KS_PASS" >> "$GITHUB_ENV"
           else
-            echo "::warning::No FAKELOC_KEYSTORE_B64 secret: APK signed with a temporary key (won't update over old installs)"
+            echo "::warning::No GPSOFF_KEYSTORE_B64 secret: APK signed with a temporary key"
           fi
       - name: Build
         run: |
@@ -45,22 +44,22 @@ jobs:
       - name: Collect APK
         run: |
           mkdir -p apk
-          cp app/build/outputs/apk/release/app-release.apk apk/FakeLocation.apk
+          cp app/build/outputs/apk/release/app-release.apk apk/SanjoyIngti-OfflineGPS-Geotag.apk
       - uses: actions/upload-artifact@v4
         with:
-          name: FakeLocation-apk
-          path: apk/FakeLocation.apk
+          name: SanjoyIngti-GPS-apk
+          path: apk/SanjoyIngti-OfflineGPS-Geotag.apk
       - name: Publish release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: fakelocation-v${{ github.run_number }}
-          name: Fake Location v${{ github.run_number }}
+          tag_name: gpsoffline-v${{ github.run_number }}
+          name: Sanjoy Ingti Offline GPS/Geotag v${{ github.run_number }}
           target_commitish: ${{ github.sha }}
-          files: apk/FakeLocation.apk
+          files: apk/SanjoyIngti-OfflineGPS-Geotag.apk
       - name: Commit APK to branch
         run: |
           git config user.name "github-actions"
           git config user.email "github-actions@users.noreply.github.com"
-          git add -f apk/FakeLocation.apk
+          git add -f apk/SanjoyIngti-OfflineGPS-Geotag.apk
           git commit -m "Add built APK [skip ci]"
           git push
