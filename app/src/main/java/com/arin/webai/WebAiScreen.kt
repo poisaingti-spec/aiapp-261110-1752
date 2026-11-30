@@ -480,9 +480,16 @@ private fun desktopAgent(w: WebView): String {
     return "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/$ver Safari/537.36"
 }
 
+/**
+ * This phone's Chrome identity without the "; wv" / "Version/4.0" marks that say "embedded WebView" — many sites
+ * (bot checks, sign-in pages, video and chat sites) refuse or break for a WebView but work for Chrome.
+ */
+private fun chromeAgent(w: WebView): String =
+    android.webkit.WebSettings.getDefaultUserAgent(w.context).replace("; wv)", ")").replace(" Version/4.0", "")
+
 /** Desktop or mobile version of the site. */
 private fun applyView(w: WebView, desktop: Boolean) {
-    w.settings.userAgentString = if (desktop) desktopAgent(w) else null
+    w.settings.userAgentString = if (desktop) desktopAgent(w) else chromeAgent(w)
     w.settings.useWideViewPort = true
     w.settings.loadWithOverviewMode = true
 }
@@ -509,6 +516,7 @@ internal fun setUpSite(w: WebView, site: WebAiSite, desktop: Boolean, hooks: Sit
     cookies.setAcceptThirdPartyCookies(w, true)
     w.settings.javaScriptEnabled = true
     w.settings.domStorageEnabled = true
+    w.settings.mediaPlaybackRequiresUserGesture = false   // videos/audio on a page play like in Chrome
     w.settings.builtInZoomControls = true
     w.settings.displayZoomControls = false
     w.settings.setSupportMultipleWindows(true)
@@ -525,7 +533,13 @@ internal fun setUpSite(w: WebView, site: WebAiSite, desktop: Boolean, hooks: Sit
             if (u.host?.endsWith("accounts.google.com") == true && view.settings.userAgentString != android.webkit.WebSettings.getDefaultUserAgent(c)) {
                 view.settings.userAgentString = null; view.loadUrl(u.toString()); return true
             }
-            if (u.scheme == "http" || u.scheme == "https") return false
+            if (u.scheme == "http" || u.scheme == "https") {
+                // Back from Google's sign-in (which keeps the in-app identity) to the Chrome-like one everywhere else.
+                if (u.host?.endsWith("accounts.google.com") != true && view.settings.userAgentString == android.webkit.WebSettings.getDefaultUserAgent(c)) {
+                    view.settings.userAgentString = chromeAgent(view); view.loadUrl(u.toString()); return true
+                }
+                return false
+            }
             if (u.scheme == "intent") {
                 // "Open in the browser" links: the web address inside them loads here, in Arin.
                 val i = runCatching { Intent.parseUri(u.toString(), Intent.URI_INTENT_SCHEME) }.getOrNull()
