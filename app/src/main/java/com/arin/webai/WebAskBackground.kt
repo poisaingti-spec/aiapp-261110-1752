@@ -23,12 +23,17 @@ import kotlinx.coroutines.withContext
 import java.io.File
 
 /**
- * The hidden pages web-ask uses (see [WebAsk]), one per site. A page is opened as soon as the main model starts writing
- * a request ([warm]) and kept for a while after an answer, so the next request — or the next part of a big file — goes
- * straight into the same open chat on the site without loading it again.
+ * The hidden pages web-ask uses (see [WebAsk]): one per chat AND site — tab isolation: each of Arin's chats talks to the
+ * site in its own conversation on the site, never in another chat's (a new page first starts a new chat on the site, so
+ * it doesn't continue an older conversation either). A page is opened as soon as the main model starts writing a request
+ * ([warm]) and kept for a while after an answer, so that chat's next request — or the next part of a big file — goes
+ * straight into its own open conversation on the site without loading it again.
  */
 object WebAskPages {
-    class Page(val site: WebAiSite) {
+    class Page(val chat: String, val site: WebAiSite) {
+        val key get() = "$chat|${site.id}"
+        /** Not used yet: start a new conversation on the site before the first request. */
+        @Volatile var fresh = true
         var web: WebView? = null
         var loaded by mutableStateOf(false)
         @Volatile var lastUsed = System.currentTimeMillis()
@@ -40,7 +45,10 @@ object WebAskPages {
     val pages = mutableStateMapOf<String, Page>()
 
     /** Opens [site]'s hidden page now (or keeps the open one): the request that follows doesn't wait for it to load. */
-    fun warm(site: WebAiSite): Page = (pages[site.id] ?: Page(site).also { pages[site.id] = it }).also { it.lastUsed = System.currentTimeMillis() }
+    fun warm(chat: String, site: WebAiSite): Page {
+        val k = "$chat|${site.id}"
+        return (pages[k] ?: Page(chat, site).also { pages[k] = it }).also { it.lastUsed = System.currentTimeMillis() }
+    }
 
     /** How long an idle page stays open. */
     const val KEEP_MS = 15 * 60_000L
@@ -53,14 +61,14 @@ object WebAskPages {
  */
 @Composable
 fun WebAskBackground() {
-    WebAskPages.pages.values.toList().forEach { pg -> key(pg.site.id) { HiddenPage(pg) } }
+    WebAskPages.pages.values.toList().forEach { pg -> key(pg.key) { HiddenPage(pg) } }
     WebAsk.pending.values.filter { !it.manual }.forEach { p -> key(p) { AskRunner(p) } }
     // Idle pages close after a while.
     LaunchedEffect(Unit) {
         while (true) {
             delay(60_000)
             val now = System.currentTimeMillis()
-            WebAskPages.pages.values.filter { !it.busy && now - it.lastUsed > WebAskPages.KEEP_MS }.forEach { WebAskPages.pages.remove(it.site.id) }
+            WebAskPages.pages.values.filter { !it.busy && now - it.lastUsed > WebAskPages.KEEP_MS }.forEach { WebAskPages.pages.remove(it.key) }
         }
     }
 }
@@ -82,7 +90,7 @@ private fun HiddenPage(pg: WebAskPages.Page) {
             openWindow = { pw -> destroyLater(pw) },
             closeWindow = { },
             // The hidden page crashed or was ended for memory: dropped; the next request opens a fresh one.
-            gone = { w -> if (pg.web === w) { pg.web = null; WebAskPages.pages.remove(pg.site.id) } },
+            gone = { w -> if (pg.web === w) { pg.web = null; WebAskPages.pages.remove(pg.key) } },
         )
     }
     AndroidView(
@@ -116,8 +124,8 @@ private fun AskRunner(p: WebAsk.Pending) {
         // Interrupted before (Arin's screen was rebuilt): the owner finishes it rather than Arin sending it twice.
         if (p.started) { handOver("Arin was interrupted while asking."); return@LaunchedEffect }
         p.started = true
-        val pg = WebAskPages.warm(p.site)
-        while (pg.busy) delay(200)          // another chat is asking this site right now
+        val pg = WebAskPages.warm(p.chat, p.site)
+        while (pg.busy) delay(200)
         pg.busy = true
         try {
             p.onStage("Asking $name in the background…")
@@ -125,6 +133,13 @@ private fun AskRunner(p: WebAsk.Pending) {
             while (pg.web == null && waited < 10_000) { delay(100); waited += 100 }
             val w = pg.web ?: run { handOver("$name didn't open."); return@LaunchedEffect }
             pg.siteSaved.clear()
+            // This chat's first request on this page: start a new conversation on the site (never continue another one).
+            if (pg.fresh) {
+                var t0 = 0
+                while (!pg.loaded && t0 < 15_000) { delay(250); t0 += 250 }
+                if (PageJs.newChat(w) == "ok") delay(1_200)
+                pg.fresh = false
+            }
 
             // 1. The request into the chat box — tried at once and every 250 ms while the page builds (up to 30 s).
             var put = false; var t = 0

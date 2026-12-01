@@ -212,6 +212,18 @@ object PageJs {
         } catch(e) { return 'none'; } })(${WebAiText.jsString(way)})
     """.trimIndent())
 
+    /** Starts a new conversation on the site (its "New chat" button or link). "ok", or "none" when it has none. */
+    suspend fun newChat(w: WebView): String = eval(w, """
+        (function(){ try {
+          var c = Array.from(document.querySelectorAll('a,button,[role=button]')).filter(function(b){
+            var r = b.getBoundingClientRect(); if (!(r.width > 0 && r.height > 0)) return false;
+            var t = ((b.getAttribute('aria-label')||'') + ' | ' + (b.getAttribute('title')||'') + ' | ' + (b.innerText||'')).toLowerCase().replace(/\s+/g,' ');
+            return /\bnew (chat|conversation|thread)\b/.test(t);
+          });
+          if (!c.length) return 'none'; c[0].click(); return 'ok';
+        } catch(e) { return 'none'; } })()
+    """.trimIndent())
+
     /** Whether the site is still writing (it shows a "stop" button while it answers). */
     suspend fun generating(w: WebView): Boolean = eval(w, """
         (function(){ try { return Array.from(document.querySelectorAll('button,[role=button]')).some(function(b){

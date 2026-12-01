@@ -65,6 +65,8 @@ fun WebAskSheet(p: WebAsk.Pending) {
     LaunchedEffect(p, loaded) {
         val w = web ?: return@LaunchedEffect
         if (!loaded) return@LaunchedEffect
+        // Tab isolation: a new conversation on the site, never another chat's (or an older one).
+        if (PageJs.newChat(w) == "ok") delay(1_200)
         stage = "Typing the request into ${p.site.name}'s chat box…"
         var put = false
         repeat(40) { if (!put) { put = PageJs.insertText(w, p.request) == "ok"; if (!put) delay(500) } }

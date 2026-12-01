@@ -3618,7 +3618,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                                                     if (!webWarmed) webTagStart.find(sofar)?.let { mm ->
                                                         webWarmed = true
                                                         viewModelScope.launch(Dispatchers.Main) {
-                                                            com.arin.webai.WebAsk.site(getApplication<Application>(), mm.groupValues[1])?.let { com.arin.webai.WebAskPages.warm(it) }
+                                                            com.arin.webai.WebAsk.site(getApplication<Application>(), mm.groupValues[1])?.let { com.arin.webai.WebAskPages.warm(run.chat, it) }
                                                         }
                                                     }
                                                     if (sofar.contains("</ask_web>")) throw StepReady()
