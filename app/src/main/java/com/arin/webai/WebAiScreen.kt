@@ -338,27 +338,18 @@ internal fun SitePage(site: WebAiSite, onClose: () -> Unit) {
             // only the site this tab was opened from), reload/stop, the owner's 📎 attach-to-chat-box button, and a
             // Chrome-style overflow menu — everything else about this tab behaves like a normal browser tab.
             Surface(tonalElevation = 2.dp) {
-                Row(
-                    Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = 4.dp, vertical = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    IconButton(onClick = onClose) { Icon(Icons.Filled.Close, contentDescription = "Close tab") }
-                    IconButton(onClick = { web?.takeIf { it.canGoBack() }?.goBack() }, enabled = canGoBack) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
-                    }
-                    IconButton(onClick = { web?.takeIf { it.canGoForward() }?.goForward() }, enabled = canGoForward) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = "Forward")
-                    }
+                Column(Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = 4.dp, vertical = 2.dp)) {
+                    // Row 1: the address bar gets the whole width, like Chrome's.
                     OutlinedTextField(
                         value = address,
                         onValueChange = { address = it },
-                        modifier = Modifier.weight(1f).padding(horizontal = 4.dp).onFocusChanged { focus ->
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp).onFocusChanged { focus ->
                             addressFocused = focus.isFocused
                             address = if (focus.isFocused) address.copy(selection = TextRange(0, address.text.length))
                                       else web?.url?.let { TextFieldValue(it) } ?: address
                         },
                         singleLine = true,
-                        textStyle = MaterialTheme.typography.bodySmall,
+                        textStyle = MaterialTheme.typography.bodyMedium,
                         placeholder = { Text("Search or type web address") },
                         trailingIcon = {
                             IconButton(onClick = { if (progress in 1..99) web?.stopLoading() else web?.reload() }) {
@@ -369,34 +360,45 @@ internal fun SitePage(site: WebAiSite, onClose: () -> Unit) {
                         keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(imeAction = androidx.compose.ui.text.input.ImeAction.Go),
                         keyboardActions = androidx.compose.foundation.text.KeyboardActions(onGo = { go(address.text) }),
                     )
-                    if (attachOn) IconButton(onClick = { attachPicker.launch(arrayOf("*/*")) }) { Text("📎") }
-                    // Saves what the chat has put on the page: files, pictures and code blocks (pick from a list).
-                    if (downloadOn) IconButton(onClick = { web?.let { w -> scope.launch {
-                        val list = PageJs.findDownloads(w)
-                        if (list.isEmpty()) toast("Nothing to download on this page yet.") else found = list
-                    } } }) { Text("⬇") }
-                    Box {
-                        IconButton(onClick = { menuOpen = true }) { Icon(Icons.Filled.MoreVert, contentDescription = "Menu") }
-                        DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
-                            DropdownMenuItem(
-                                text = { Text(if (desktop) "Request mobile site" else "Request desktop site") },
-                                onClick = {
-                                    menuOpen = false; desktop = !desktop; WebAiStore.setDesktop(ctx, site, desktop)
-                                    web?.let { applyView(it, desktop); it.reload() }
-                                },
-                            )
-                            DropdownMenuItem(
-                                text = { Text(if (attachOn) "Attach file button: ON" else "Attach file button: OFF") },
-                                onClick = { menuOpen = false; attachOn = !attachOn; toolPrefs.edit().putBoolean("attach", attachOn).apply() },
-                            )
-                            // Download tools also add a small script to every page, so changing it reopens this page without it.
-                            DropdownMenuItem(
-                                text = { Text(if (downloadOn) "Download button: ON" else "Download button: OFF (plain browser)") },
-                                onClick = {
-                                    menuOpen = false; downloadOn = !downloadOn; toolPrefs.edit().putBoolean("download", downloadOn).apply()
-                                    startUrl = web?.url ?: startUrl
-                                },
-                            )
+                    // Row 2: close tab, back, forward — then Arin's two buttons and the menu on the right.
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        IconButton(onClick = onClose) { Icon(Icons.Filled.Close, contentDescription = "Close tab") }
+                        IconButton(onClick = { web?.takeIf { it.canGoBack() }?.goBack() }, enabled = canGoBack) {
+                            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+                        }
+                        IconButton(onClick = { web?.takeIf { it.canGoForward() }?.goForward() }, enabled = canGoForward) {
+                            Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = "Forward")
+                        }
+                        Spacer(Modifier.weight(1f))
+                        if (attachOn) IconButton(onClick = { attachPicker.launch(arrayOf("*/*")) }) { Text("📎") }
+                        // Saves what the chat has put on the page: files, pictures and code blocks (pick from a list).
+                        if (downloadOn) IconButton(onClick = { web?.let { w -> scope.launch {
+                            val list = PageJs.findDownloads(w)
+                            if (list.isEmpty()) toast("Nothing to download on this page yet.") else found = list
+                        } } }) { Text("⬇") }
+                        Box {
+                            IconButton(onClick = { menuOpen = true }) { Icon(Icons.Filled.MoreVert, contentDescription = "Menu") }
+                            DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                                DropdownMenuItem(
+                                    text = { Text(if (desktop) "Request mobile site" else "Request desktop site") },
+                                    onClick = {
+                                        menuOpen = false; desktop = !desktop; WebAiStore.setDesktop(ctx, site, desktop)
+                                        web?.let { applyView(it, desktop); it.reload() }
+                                    },
+                                )
+                                DropdownMenuItem(
+                                    text = { Text(if (attachOn) "Attach file button: ON" else "Attach file button: OFF") },
+                                    onClick = { menuOpen = false; attachOn = !attachOn; toolPrefs.edit().putBoolean("attach", attachOn).apply() },
+                                )
+                                // Download tools also add a small script to every page, so changing it reopens this page without it.
+                                DropdownMenuItem(
+                                    text = { Text(if (downloadOn) "Download button: ON" else "Download button: OFF (plain browser)") },
+                                    onClick = {
+                                        menuOpen = false; downloadOn = !downloadOn; toolPrefs.edit().putBoolean("download", downloadOn).apply()
+                                        startUrl = web?.url ?: startUrl
+                                    },
+                                )
+                            }
                         }
                     }
                 }
@@ -549,7 +551,9 @@ private fun chromeAgent(w: WebView): String =
 private fun applyView(w: WebView, desktop: Boolean) {
     w.settings.userAgentString = if (desktop) desktopAgent(w) else chromeAgent(w)
     w.settings.useWideViewPort = true
-    w.settings.loadWithOverviewMode = true
+    // Overview mode only for the desktop page; on a phone page it can leave the layout and fixed pop-ups out of step
+    // with what's on screen (a site's pop-up ends up off-screen). Chrome doesn't use it for mobile pages.
+    w.settings.loadWithOverviewMode = desktop
 }
 
 /**
