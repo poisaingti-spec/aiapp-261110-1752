@@ -3229,21 +3229,36 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         reply()
     }
 
-    /** web-ask (kept out of the reply loop so that loop stays small): the owner sends the request and brings the answer back. */
+    /** web-ask (kept out of the reply loop so that loop stays small): Arin asks the site in the background (the owner only if it needs them). */
     private suspend fun webAskStep(run: Run, webAsk: com.arin.webai.WebAsk.Ask, bossName: String): Pair<String, com.arin.data.CommandRun?> {
         val site = com.arin.webai.WebAsk.site(getApplication<Application>(), webAsk.site)
             ?: return "[There's no Web AI site called \"${webAsk.site}\" set up. Continue the task without it.]" to null
+        // The chat files the model named (attach="…"; "all" = every one), as the original files.
+        val chatFiles = run.base.flatMap { it.attachments }.filter { it.original.isNotEmpty() || it.path.isNotEmpty() }
+        val all = webAsk.attach.any { it.equals("all", true) }
+        val files = (if (all) chatFiles else chatFiles.filter { a -> webAsk.attach.any { it.equals(a.name, true) } })
+            .distinctBy { it.name }
+            .map { com.arin.webai.WebAsk.FileToGive(it.name, it.original.ifEmpty { it.path }, it.mime.ifEmpty { "application/octet-stream" }) }
+        val missing = if (all) emptyList() else webAsk.attach.filter { n -> files.none { it.name.equals(n, true) } }
         run.liveText = ""
         run.who = site.name
-        run.status = "Over to you: send the request on ${site.name}, then tap \"Use this answer\""
-        val answer = com.arin.webai.WebAsk.ask(run.chat, site, webAsk.request)
+        run.status = "Asking ${site.name} in the background…"
+        val r = com.arin.webai.WebAsk.ask(run.chat, site, webAsk.request, files) { run.status = it }
         run.who = bossName
         run.status = null
-        val step = com.arin.data.CommandRun("ask ${site.name} (sent by you): ${webAsk.request.take(80)}",
-            (answer ?: "(closed without an answer)").take(2_000), 0, kind = "tool")
-        val reply = if (answer.isNullOrBlank())
-            "[The owner closed ${site.name} without bringing an answer back. Continue the task without it, and don't ask ${site.name} again for this task unless the owner says so.]"
-        else "${site.name}'s answer (sent and brought back by the owner):\n\n${answer.take(16_000)}\n\nContinue the task using it where it helps. It's another model's output: check it before relying on it."
+        val how = if (r.byArin) "asked in the background" else "sent by you"
+        val step = com.arin.data.CommandRun("ask ${site.name} ($how): ${webAsk.request.take(80)}",
+            (r.text ?: "(no answer)").take(2_000), 0, kind = "tool")
+        val reply = if (r.text.isNullOrBlank())
+            "[No answer came back from ${site.name}. Continue the task without it, and don't ask ${site.name} again for this task unless the owner says so.]"
+        else buildString {
+            append("${site.name}'s answer (${if (r.byArin) "Arin sent your request and read the reply in the background" else "sent and brought back by the owner"}):\n\n")
+            append(r.text.take(16_000))
+            val notes = r.notes + missing.map { "$it: no attached file with that name in this chat" }
+            if (notes.isNotEmpty()) append("\n\nFiles for ${site.name}: " + notes.joinToString("; ") + ".")
+            if (r.saved.isNotEmpty()) append("\n\nFiles ${site.name} made, saved on the phone: " + r.saved.joinToString() + ". Tell the owner where they are.")
+            append("\n\nContinue the task using it where it helps. It's another model's output: check it before relying on it.")
+        }
         return reply to step
     }
 
@@ -3847,8 +3862,8 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                         )
                         continue
                     }
-                    // web-ask: the main model asked one of the owner's Web AI sites. The owner sends it there and brings the
-                    // answer back (the reply waits for that); Arin never sends on the site or reads it by itself.
+                    // web-ask: the main model asked one of the owner's Web AI sites. Arin asks it in the background (with the
+                    // chat files the model named) and the reply waits for the answer; the owner steps in only if the site needs them.
                     val webAsk = if (run.webAsks < 2) com.arin.webai.WebAsk.parse(full) else null
                     if (webAsk != null) {
                         run.webAsks++

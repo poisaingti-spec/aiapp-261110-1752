@@ -26,6 +26,8 @@ data class Attachment(
     val chars: Long = 0,
     /** A copy in Download/Arin that terminal tools (Termux, REA) can open; empty if none. */
     val sharedPath: String = "",
+    /** A private copy of the original file (up to 50 MB), so Arin can hand the file itself to a Web AI site; empty if none. */
+    val original: String = "",
 ) {
     val isMedia: Boolean get() = kind == IMAGE || kind == PDF
 

@@ -75,8 +75,9 @@ import kotlinx.coroutines.withContext
 
 /**
  * ARIN-PROTECTED: web-ai — the Web AI tab: AI websites the owner added, used by the owner inside Arin like a browser.
- * Arin's models never read, drive or send anything on these pages, and nothing from them enters chats, memory or
- * builds (or the other way round). Each site keeps its own sign-in storage. The 📎 button only puts a file or text into
+ * Arin's models never read, drive or send anything on the pages the owner has open here, and nothing from them enters
+ * chats, memory or builds (or the other way round). The one exception is web-ask (WebAsk.kt): the main model's own
+ * request to a site, which runs in a separate hidden page with that site's sign-in. Each site keeps its own sign-in storage. The 📎 button only puts a file or text into
  * the site's own upload or chat box at the owner's tap — the owner always presses the site's send button.
  */
 @OptIn(ExperimentalMaterial3Api::class)
@@ -570,12 +571,15 @@ internal fun setUpSite(w: WebView, site: WebAiSite, desktop: Boolean, hooks: Sit
     }
 }
 
-/** Saves a file the site offers into Download/Arin. */
-internal suspend fun download(c: Context, w: WebView, url: String, ua: String?, disposition: String?, mime: String?, cookies: CookieManager) {
+/** Saves a file the site offers into Download/Arin; its file name, or null when it couldn't be saved. */
+internal suspend fun download(c: Context, w: WebView, url: String, ua: String?, disposition: String?, mime: String?, cookies: CookieManager): String? {
     val given = if (url.startsWith("blob:") || url.startsWith("data:")) runCatching { PageJs.downloadName(w, url) }.getOrDefault("") else ""
     val name = given.replace(Regex("""[\\/:*?"<>|]"""), "_").takeIf { it.isNotBlank() } ?: URLUtil.guessFileName(url, disposition, mime)
-    fun done(ok: Boolean) = Toast.makeText(c, if (ok) "Saved to Download/Arin: $name" else "This download couldn't be saved.", Toast.LENGTH_LONG).show()
-    when {
+    fun done(ok: Boolean): String? {
+        Toast.makeText(c, if (ok) "Saved to Download/Arin: $name" else "This download couldn't be saved.", Toast.LENGTH_LONG).show()
+        return name.takeIf { ok }
+    }
+    return when {
         url.startsWith("http://") || url.startsWith("https://") -> runCatching {
             val req = android.app.DownloadManager.Request(Uri.parse(url))
                 .setMimeType(mime)
@@ -585,7 +589,8 @@ internal suspend fun download(c: Context, w: WebView, url: String, ua: String?, 
                 .setDestinationInExternalPublicDir(android.os.Environment.DIRECTORY_DOWNLOADS, "Arin/$name")
             (c.getSystemService(Context.DOWNLOAD_SERVICE) as android.app.DownloadManager).enqueue(req)
             Toast.makeText(c, "Downloading $name to Download/Arin…", Toast.LENGTH_SHORT).show()
-        }.onFailure { done(false) }
+            name
+        }.getOrElse { done(false) }
         url.startsWith("data:") -> done(saveBytes(c, name, mime, runCatching {
             val meta = url.substringBefore(','); val data = url.substringAfter(',')
             if (meta.endsWith(";base64")) android.util.Base64.decode(data, android.util.Base64.DEFAULT) else Uri.decode(data).toByteArray()
@@ -595,7 +600,7 @@ internal suspend fun download(c: Context, w: WebView, url: String, ua: String?, 
     }
 }
 
-private suspend fun saveBytes(c: Context, name: String, mime: String?, bytes: ByteArray?): Boolean = withContext(Dispatchers.IO) {
+internal suspend fun saveBytes(c: Context, name: String, mime: String?, bytes: ByteArray?): Boolean = withContext(Dispatchers.IO) {
     if (bytes == null) return@withContext false
     runCatching {
         if (Build.VERSION.SDK_INT >= 29) {

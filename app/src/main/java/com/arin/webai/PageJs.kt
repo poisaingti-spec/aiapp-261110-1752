@@ -173,6 +173,52 @@ object PageJs {
           return String(v||'').replace(/\s+/g,' ').indexOf(s) >= 0 ? 'yes' : 'no'; })(${WebAiText.jsString(snippet)})
     """.trimIndent()) == "yes"
 
+    /**
+     * web-ask in the background: sends what's in the chat box — [way] "button" clicks the site's send button (the one in
+     * the box's form, else the nearest to the box), "enter" presses Enter in the box. "ok" or "none".
+     */
+    suspend fun send(w: WebView, way: String): String = eval(w, TARGET + """
+        (function(way){ try {
+          var box = __arinTarget(); if (!box) return 'none';
+          if (way === 'enter') {
+            box.focus();
+            ['keydown','keypress','keyup'].forEach(function(t){
+              box.dispatchEvent(new KeyboardEvent(t, {key:'Enter', code:'Enter', keyCode:13, which:13, bubbles:true, cancelable:true}));
+            });
+            return 'ok';
+          }
+          function label(b){ return ((b.getAttribute('aria-label')||'') + ' ' + (b.getAttribute('title')||'') + ' ' +
+            (b.getAttribute('data-testid')||'') + ' ' + (b.id||'') + ' ' + (typeof b.className === 'string' ? b.className : '') + ' ' +
+            (b.type||'') + ' ' + (b.innerText||'') + ' ' + (b.value||'')).toLowerCase(); }
+          var all = Array.from(document.querySelectorAll('button,[role=button],input[type=submit]')).filter(function(b){
+            var r = b.getBoundingClientRect();
+            return r.width > 0 && r.height > 0 && !b.disabled && b.getAttribute('aria-disabled') !== 'true';
+          });
+          var form = box.closest ? box.closest('form') : null;
+          var c = all.filter(function(b){ return /send|submit|arrow-up/.test(label(b)) || (form && form.contains(b) && b.type === 'submit'); });
+          if (!c.length) { if (form && form.requestSubmit) { form.requestSubmit(); return 'ok'; } return 'none'; }
+          var br = box.getBoundingClientRect(), bx = br.left + br.width / 2, by = br.top + br.height / 2;
+          c.sort(function(a, b){
+            var inA = form && form.contains(a) ? 0 : 1, inB = form && form.contains(b) ? 0 : 1; if (inA !== inB) return inA - inB;
+            var ra = a.getBoundingClientRect(), rb = b.getBoundingClientRect();
+            return Math.hypot(ra.left - bx, ra.top - by) - Math.hypot(rb.left - bx, rb.top - by);
+          });
+          c[0].click(); return 'ok';
+        } catch(e) { return 'none'; } })(${WebAiText.jsString(way)})
+    """.trimIndent())
+
+    /** Whether the site is still writing (it shows a "stop" button while it answers). */
+    suspend fun generating(w: WebView): Boolean = eval(w, """
+        (function(){ try { return Array.from(document.querySelectorAll('button,[role=button]')).some(function(b){
+          var r = b.getBoundingClientRect(); if (!(r.width > 0 && r.height > 0)) return false;
+          var t = ((b.getAttribute('aria-label')||'') + ' ' + (b.getAttribute('title')||'') + ' ' + (b.getAttribute('data-testid')||'') + ' ' + (b.innerText||'')).toLowerCase();
+          return /stop (generating|response|streaming)|^\s*stop\s*${'$'}|stop-button|cancel generation/.test(t.trim());
+        }) ? 'yes' : 'no'; } catch(e) { return 'no'; } })()
+    """.trimIndent()) == "yes"
+
+    /** All the text the page shows. */
+    suspend fun pageText(w: WebView): String = unescape(eval(w, "String(document.body ? document.body.innerText : '')"))
+
     /** How much text the page shows (it grows while the site writes its answer). */
     suspend fun textLength(w: WebView): Int = eval(w, "String(document.body ? document.body.innerText.length : 0)").toIntOrNull() ?: 0
 

@@ -98,7 +98,13 @@ object Attachments {
             else -> saveForTerminal(context, uri, name)
         }
         val a = readOnly(context, uri, name)
-        if (shared != null) a.copy(sharedPath = shared) else a
+        // The original itself, kept privately, so a Web AI site can be given the real file (web-ask attach).
+        val original = runCatching {
+            if (displaySize(context, uri) > 50L * 1024 * 1024) null
+            else newFile(context, "orig").also { f -> context.contentResolver.openInputStream(uri)?.use { i -> f.outputStream().use { i.copyTo(it, 64 * 1024) } } }
+                .takeIf { it.length() > 0 }?.absolutePath
+        }.getOrNull()
+        a.copy(sharedPath = shared ?: a.sharedPath, original = original ?: "")
     }
 
     /** Copies the original to Download/Arin and returns its path, or null if that isn't possible. */
@@ -327,6 +333,7 @@ object Attachments {
         items.forEach {
             if (it.path.isNotEmpty()) File(it.path).delete()
             if (it.textPath.isNotEmpty()) File(it.textPath).delete()
+            if (it.original.isNotEmpty()) File(it.original).delete()
         }
     }
 

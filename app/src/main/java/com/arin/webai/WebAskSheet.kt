@@ -32,9 +32,10 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /**
- * ARIN-PROTECTED: web-ask — the sheet for the main model's request to a Web AI site. The request is typed into the
- * site's chat box; the OWNER taps the site's send button (Arin never does), and the OWNER taps "Use this answer" (only
- * then is the page read). Swiping it away or "Close" brings no answer back.
+ * ARIN-PROTECTED: web-ask — the sheet for a main-model request that the background try handed to the owner (the site
+ * wanted a sign-in or a check, or Arin couldn't find its chat box or send button). The request is typed into the site's
+ * chat box and the chat's files are attached; the OWNER taps the site's send button, and the OWNER taps "Use this
+ * answer" (only then is the page read). Swiping it away or "Close" brings no answer back.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -71,6 +72,12 @@ fun WebAskSheet(p: WebAsk.Pending) {
                 .setPrimaryClip(android.content.ClipData.newPlainText("request", p.request))
             stage = "Couldn't find the chat box (sign in first?). The request is copied: long-press the box, Paste, then send."
         } else {
+            for (f in p.files) {
+                stage = "Attaching ${f.name}…"
+                val bytes = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    runCatching { java.io.File(f.path).takeIf { it.length() <= 30L * 1024 * 1024 }?.readBytes() }.getOrNull() }
+                if (bytes != null) PageJs.giveFile(w, bytes, f.name, f.mime)
+            }
             PageJs.highlightSend(w)
             stage = "Tap ${p.site.name}'s send button (outlined). Arin doesn't send it for you."
         }

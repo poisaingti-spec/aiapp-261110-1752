@@ -149,8 +149,9 @@ fun ChatScreen(
         if (startVoice) { onVoiceStarted(); openVoice() }
     }
     if (voiceOpen) com.arin.voice.VoiceMode(vm, onClose = { voiceOpen = false })
-    // web-ask: the main model asked one of the owner's Web AI sites; the owner sends it and brings the answer back.
-    com.arin.webai.WebAsk.pending[vm.chatKey()]?.let { p -> com.arin.webai.WebAskSheet(p) }
+    // web-ask: the main model asked one of the owner's Web AI sites. Arin asks in the background; this sheet shows only
+    // when the site needs the owner (to sign in, say), who then sends it and brings the answer back.
+    com.arin.webai.WebAsk.pending[vm.chatKey()]?.takeIf { it.manual }?.let { p -> com.arin.webai.WebAskSheet(p) }
 
     LaunchedEffect(vm.sharedText) {
         val shared = vm.sharedText ?: return@LaunchedEffect
