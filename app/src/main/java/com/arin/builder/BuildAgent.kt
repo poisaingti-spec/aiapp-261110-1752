@@ -1531,7 +1531,7 @@ class BuildAgent(
      * fixes errors, and afterwards every file it changed comes back to Arin as if it had written it in its answer.
      */
     private inner class HarnessWorkspace {
-        inner class Ws(val dir: java.io.File, val shown: String, val before: Map<String, Int>, val skip: Set<String>) {
+        inner class Ws(val dir: java.io.File, val shown: String, val before: Map<String, Int>, val skip: Set<String>, val phone: String) {
             val note get() = "\n\nYOUR PROJECT FOLDER (you have a terminal): $shown — it holds the app's current files. Work there like a " +
                 "developer: read the files, write or edit them, and compile with `arin-build $shown` (it prints ARIN_APK=<path> " +
                 "when the APK builds, or the errors). Fix every error and compile again until it builds. Java/JDK, the Android SDK " +
@@ -1540,7 +1540,7 @@ class BuildAgent(
                 "on GitHub's emulator itself. GitHub: GH_TOKEN is set, so git and the gh CLI (install it if missing) can reach the " +
                 "person's GitHub — use it to look things up, or to build there with Actions and read the build log when the phone " +
                 "can't compile. Every file you change in this folder is collected automatically; you may also write " +
-                "files in your answer in the === FILE: === format. Finish with a short summary of what you did."
+                "files in your answer in the === FILE: === format. Finish with a short summary of what you did." + phone
             fun collect(answer: String): String {
                 if (!dir.exists()) return ""
                 val out = StringBuilder()
@@ -1557,7 +1557,23 @@ class BuildAgent(
             }
         }
 
-        fun prepare(): Ws? {
+        /**
+         * Testing on this phone (Wireless debugging), offered to the model only when it's already switched on — the owner is
+         * never asked here; Arin asks them only when a phone test is actually needed (a build made only on the phone).
+         */
+        private suspend fun phoneNote(c: android.content.Context): String {
+            if (com.arin.terminal.DeviceTest.reminder(c) != null) return ""
+            val port = com.arin.terminal.DeviceTest.findPort(c, "_adb-tls-connect._tcp") ?: return ""
+            step(BuildEvent.Kind.STEP, "Wireless debugging is on: ${nice(req.model)} can also test the app on this phone")
+            return "\n\nTEST ON THIS PHONE (Wireless debugging is on): after the APK compiles you can install and run it on this very " +
+                "phone with adb (install adb with apt if missing): `adb connect 127.0.0.1:$port`, then `adb -s 127.0.0.1:$port install -r -t " +
+                "<apk>`, open it with `adb -s 127.0.0.1:$port shell monkey -p $packageName -c android.intent.category.LAUNCHER 1`, wait, " +
+                "check it's still running (`shell pidof $packageName`) and read crashes with `logcat -d -b crash`. Fix any crash and " +
+                "test again. If adb says the phone isn't paired or is unauthorized, skip this test (don't ask the person) — Arin " +
+                "asks them only when it's needed. Afterwards reopen Arin with `shell monkey -p com.arin.app -c android.intent.category.LAUNCHER 1`."
+        }
+
+        suspend fun prepare(): Ws? {
             val c = context ?: return null
             if (req.provider != com.arin.llm.Provider.Custom || !com.arin.claudecode.Harness.customOn(c) || !com.arin.terminal.Linux.installed(c)) return null
             val ep = req.endpoint() ?: com.arin.llm.CustomApi.current()
@@ -1570,8 +1586,8 @@ class BuildAgent(
                 val template = if (imported) emptyMap() else ProjectTemplate.files(appName, packageName, deps.toList())
                 val all = template + files
                 all.forEach { (p, t) -> java.io.File(dir, p).takeIf { it.canonicalPath.startsWith(dir.canonicalPath) }?.let { it.parentFile?.mkdirs(); it.writeText(t) } }
-                Ws(dir, shown, all.mapValues { it.value.hashCode() }, template.keys - files.keys)
-            }.getOrNull()
+                Ws(dir, shown, all.mapValues { it.value.hashCode() }, template.keys - files.keys, "")
+            }.getOrNull()?.let { w -> Ws(w.dir, w.shown, w.before, w.skip, runCatching { phoneNote(c) }.getOrDefault("")) }
         }
     }
 

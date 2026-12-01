@@ -300,7 +300,7 @@ object Harness {
         val toolNote = if (tools == BUILD_TOOLS) "\n\nTOOLS (BUILD MODE): you have a full Linux terminal (Bash), file tools (Read, Write, " +
             "Edit, Glob, Grep), the web, GitHub (GH_TOKEN is set) and Arin's tools — use them like a developer in the project folder named in the message: read the code, " +
             "change it, compile it with arin-build and fix errors until it builds. Stay on the person's app: don't download " +
-            "emulator or system images (Arin tests on GitHub's emulator). If a command fails, don't repeat it the same way. " +
+            "emulator or system images (Arin tests on GitHub's emulator, and on this phone when Wireless debugging is on). If a command fails, don't repeat it the same way. " +
             "Files you change in the project folder are collected automatically." else ""
         f("${s.dir}/system.txt").writeText("IDENTITY: you are $who, running inside the Arin app.\n\n" + system.take(120_000) + toolNote + (if (tools == BUILD_TOOLS) "" else "\n\nTOOLS: besides Arin's own tools, you can call the tools " +
             "provided here (Bash, Read, Edit, Write, Glob, Grep, web fetch/search and Arin's tools) when the task needs them. " +
