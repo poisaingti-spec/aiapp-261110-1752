@@ -1349,9 +1349,12 @@ class BuildAgent(
             "(check their keys or sign-in in Settings → Credit saver). Your main model doesn't write code in worker mode, to save its credit.")
         // ARIN-PROTECTED: owner-words-only-to-main — workers get the main model's brief, never the owner's text or files.
         val toWorkers = pool.isNotEmpty()
+        // Through the Claude harness your Custom model works like Claude in its app: a real project folder, a terminal,
+        // the JDK, Android SDK and Gradle — it compiles and fixes the code itself, and Arin collects the files it changed.
+        val ws = if (toWorkers) null else workspace.prepare()
         val working = mutableListOf(
             if (toWorkers) ChatMessage(Role.USER, workerSafe(prompt + helperPlan + steeringNote(), seenText))
-            else ChatMessage(Role.USER, prompt + seenText + helperPlan + steeringNote(), seenFiles))
+            else ChatMessage(Role.USER, prompt + seenText + helperPlan + steeringNote() + (ws?.note ?: ""), seenFiles))
         var wi = 0
         var target: Target = pool.firstOrNull() ?: bossTarget()
         val workSystem = if (target.worker) workerSystem(system) else system
@@ -1440,7 +1443,7 @@ class BuildAgent(
                 continue
             }
             // The worker never saw hidden values (keys in the owner's own code): the files it wrote get them back.
-            val masked = sb.toString()
+            val masked = sb.toString() + (if (target.worker) "" else ws?.collect(sb.toString()).orEmpty())
             val reply = if (toWorkers) com.arin.selffix.Delegation.Brief.restore(masked, workerHidden) else masked
             // A worker that refuses: the same task goes to the next worker; after the last one, to your model.
             // ARIN-PROTECTED: outcome-classes — a refusal is classified (and told apart from a technical failure) with
@@ -1519,6 +1522,58 @@ class BuildAgent(
     private fun bossName() = nice(req.model)
     /** The worker that wrote the latest code (for the steps). */
     private var lastWorker = ""
+
+    private val workspace = HarnessWorkspace()
+
+    /**
+     * The project folder your Custom model works in through the Claude harness (like Claude's own app: a terminal, the JDK,
+     * Android SDK, Gradle and the web). Arin writes the current files there, the model edits, compiles with arin-build and
+     * fixes errors, and afterwards every file it changed comes back to Arin as if it had written it in its answer.
+     */
+    private inner class HarnessWorkspace {
+        inner class Ws(val dir: java.io.File, val shown: String, val before: Map<String, Int>, val skip: Set<String>) {
+            val note get() = "\n\nYOUR PROJECT FOLDER (you have a terminal): $shown — it holds the app's current files. Work there like a " +
+                "developer: read the files, write or edit them, and compile with `arin-build $shown` (it prints ARIN_APK=<path> " +
+                "when the APK builds, or the errors). Fix every error and compile again until it builds. Java/JDK, the Android SDK " +
+                "and Gradle are in this Linux; if `arin-build` is missing, install the Android SDK & build tools with `arin-tools` " +
+                "or apt, and search the web when you need to. Don't download emulator or system images — Arin tests the finished app " +
+                "on GitHub's emulator itself. GitHub: GH_TOKEN is set, so git and the gh CLI (install it if missing) can reach the " +
+                "person's GitHub — use it to look things up, or to build there with Actions and read the build log when the phone " +
+                "can't compile. Every file you change in this folder is collected automatically; you may also write " +
+                "files in your answer in the === FILE: === format. Finish with a short summary of what you did."
+            fun collect(answer: String): String {
+                if (!dir.exists()) return ""
+                val out = StringBuilder()
+                dir.walkTopDown().onEnter { it.name !in setOf("build", ".gradle", ".kotlin", ".git", ".idea", ".cxx") }.filter { it.isFile && it.length() < 600_000 }.forEach { f ->
+                    val rel = f.relativeTo(dir).path.replace('\\', '/')
+                    if (rel in skip || rel == "local.properties") return@forEach
+                    val text = runCatching { f.readText() }.getOrNull() ?: return@forEach
+                    if ('\u0000' in text) return@forEach // not a text file
+                    if (before[rel] == text.hashCode()) return@forEach // unchanged
+                    out.append("\n=== FILE: ").append(rel).append(" ===\n").append(text).append(if (text.endsWith("\n")) "" else "\n").append("=== END FILE ===\n")
+                }
+                if (out.isNotEmpty()) step(BuildEvent.Kind.DONE, "Collected the files ${nice(req.model)} changed in its project folder")
+                return out.toString()
+            }
+        }
+
+        fun prepare(): Ws? {
+            val c = context ?: return null
+            if (req.provider != com.arin.llm.Provider.Custom || !com.arin.claudecode.Harness.customOn(c) || !com.arin.terminal.Linux.installed(c)) return null
+            val ep = req.endpoint() ?: com.arin.llm.CustomApi.current()
+            if (com.arin.llm.LocalModel.isLocal(ep.baseUrl)) return null
+            return runCatching {
+                val shown = "/root/files/build-ws/$slug"
+                val dir = java.io.File(com.arin.terminal.Linux.rootfs(c), shown.removePrefix("/"))
+                dir.deleteRecursively(); dir.mkdirs()
+                // A new app also gets Arin's project template, so it compiles; those files stay Arin's (not collected back).
+                val template = if (imported) emptyMap() else ProjectTemplate.files(appName, packageName, deps.toList())
+                val all = template + files
+                all.forEach { (p, t) -> java.io.File(dir, p).takeIf { it.canonicalPath.startsWith(dir.canonicalPath) }?.let { it.parentFile?.mkdirs(); it.writeText(t) } }
+                Ws(dir, shown, all.mapValues { it.value.hashCode() }, template.keys - files.keys)
+            }.getOrNull()
+        }
+    }
 
     private fun bossTarget() = Target(req.provider, req.apiKey, req.model, req.endpoint(), req.model)
 

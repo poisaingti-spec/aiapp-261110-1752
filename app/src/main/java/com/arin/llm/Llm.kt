@@ -73,9 +73,7 @@ object Llm {
                 // through the Claude Code harness for its tools and caching. If the harness can't start, the API is
                 // used directly exactly as before.
                 val app = com.arin.ArinApp.instance
-                // Build mode needs the code written back as files. With Bash a Custom model wandered off (downloading SDKs,
-                // emulator images) for many minutes and returned no files, so builds get read-only tools: it can look at the
-                // project, but must answer with the files.
+                // Build mode: the model gets every tool and works in its own project folder (Arin collects the files).
                 val building = conv.contains("|build:") || conv.startsWith("build:")
                 // The phone's own offline model is always used directly (the harness would only slow it down).
                 if (boss || !com.arin.claudecode.Harness.customOn(app) || !com.arin.terminal.Linux.installed(app) || LocalModel.isLocal(ep.baseUrl)) direct
