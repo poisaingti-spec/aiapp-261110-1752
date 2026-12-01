@@ -82,4 +82,22 @@ object ApkInstaller {
             .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
         context.startActivity(intent)
     }
+
+    /** Share the APK to another app (WhatsApp, Drive, a file manager…), so the owner can send it or save it anywhere. */
+    fun share(context: Context, apk: File) {
+        val uri = FileProvider.getUriForFile(context, context.packageName + ".files", apk)
+        val intent = Intent(Intent.ACTION_SEND)
+            .setType("application/vnd.android.package-archive")
+            .putExtra(Intent.EXTRA_STREAM, uri)
+            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        context.startActivity(Intent.createChooser(intent, "Share APK").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+    }
+
+    /** Copy an APK into the app's shareable cache (so FileProvider can serve it) and return that copy. */
+    fun toShareable(context: Context, apk: File): File = runCatching {
+        val dir = File(context.cacheDir, "rebuilt-apks").apply { mkdirs() }
+        val out = File(dir, apk.name)
+        if (apk.absolutePath != out.absolutePath) apk.copyTo(out, overwrite = true)
+        out
+    }.getOrDefault(apk)
 }

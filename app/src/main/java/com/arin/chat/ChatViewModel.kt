@@ -2385,7 +2385,14 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                 "When the person asks to fix it, emit a <build> tag naming the same app that says to fix this crash.\n\n"
         }
         if (failChat != null) { if (lastFailure.isEmpty()) lastFailures.remove(failChat) else lastFailures[failChat] = lastFailure }
-        postToBuildChat(f.chat, Message(fromUser = false, text = text), progressId, steps)
+        // A build made on THIS phone: offer its APK in the chat (Install / Share), not only as a path.
+        val phoneApkShareable = if (result.success) result.phoneApk?.let { p ->
+            runCatching {
+                val f0 = java.io.File(p).let { if (it.exists()) it else java.io.File(com.arin.terminal.Linux.rootfs(app), p.removePrefix("/")) }
+                if (f0.exists()) com.arin.builder.ApkInstaller.toShareable(app, f0).absolutePath else ""
+            }.getOrDefault("")
+        }.orEmpty() else ""
+        postToBuildChat(f.chat, Message(fromUser = false, text = text, apkPath = phoneApkShareable), progressId, steps)
         if (result.success) result.phoneInstallPath?.let { path ->
             runCatching { com.arin.builder.ApkInstaller.install(getApplication(), java.io.File(path)) }
         }
@@ -3165,6 +3172,15 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         // "Roll back" / "undo the last change": the app's files go back to how they were before the last change
         // (safe: a new commit on top, so it can itself be undone). Only on the owner's own words.
         if (!streaming && Regex("""(?i)^\s*(please\s+)?(roll\s*back|undo (the |my )?last (change|update|build))\b""").containsMatchIn(text) && rollBack(text)) return
+        // "Resume" / "continue rebuild": carry on a REA/Rebuild that was stopped or interrupted, from where it stopped
+        // (the decoded project and your edits are on disk, so nothing is redone). Only on the owner's own word.
+        if (!streaming && !rebuilding && !chatBuildRunning() && Regex("""(?i)^\s*(please\s+)?(resume|continue|carry on)( the)?( re-?build| rebuilding)?\s*$""").matches(text)) {
+            refreshRebuildState()
+            if (resumableRebuild != null) {
+                messages += Message(fromUser = true, text = text.trim()); persist()
+                rebuildAndInstall(); return
+            }
+        }
         // A build from this chat is running: what you type steers it (followed at its next step) — also while this
         // chat's model is replying, so a direction always reaches the build. Only this chat's own build.
         if (text.isNotBlank() && chatBuildRunning()) {
@@ -4649,14 +4665,17 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                 com.arin.builder.ApkRebuild.clearState(app)
                 resumableRebuild = null
                 notice = "Rebuilt ${apk.name}. Opening the installer…"
-                val opened = runCatching { com.arin.builder.ApkInstaller.install(app, apk) }
+                // Put the APK in the chat too (Install / Share buttons), so it's always reachable even if the installer doesn't open.
+                val shareable = com.arin.builder.ApkInstaller.toShareable(app, apk)
+                val opened = runCatching { com.arin.builder.ApkInstaller.install(app, shareable) }
                 // ARIN-PROTECTED: task-summary in every tab — the rebuild ends with what was done, in plain English.
-                postToBuildChat(chat, Message(fromUser = false, text = "✅ **Rebuilt ${apk.name}.**\n\n**Summary — what I did:** Took your edited, " +
+                postToBuildChat(chat, Message(fromUser = false, apkPath = shareable.absolutePath,
+                    text = "✅ **Rebuilt ${apk.name}.**\n\n**Summary — what I did:** Took your edited, " +
                     "unpacked app, packed it back into an APK, prepared and signed it so Android accepts it" +
-                    (if (opened.isSuccess) ", and opened Android's install screen." else ", but couldn't open the install screen (${opened.exceptionOrNull()?.message?.take(160)}).") +
-                    "\n\n**What to do next:** " + (if (opened.isSuccess) "Tap Install. It's signed with Arin's key, so if another copy of this app " +
-                    "is installed, uninstall that one first." else "Open the APK from Arin's folder to install it, or tap Rebuild & install again.")), null, "")
-                opened.exceptionOrNull()?.let { notice = "Rebuilt, but couldn't open the installer: ${it.message}" }
+                    (if (opened.isSuccess) ", and opened Android's install screen." else "") + "." +
+                    "\n\n**What to do next:** Tap **Install** below (or **Share** to save or send it). It's signed with Arin's key, so if " +
+                    "another copy of this app is installed, uninstall that one first."), null, "")
+                opened.exceptionOrNull()?.let { notice = "Rebuilt. Tap Install in the chat." }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Throwable) {

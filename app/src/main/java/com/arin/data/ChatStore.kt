@@ -65,6 +65,8 @@ data class Message(
     val pendingBuild: String = "",
     /** The reply was cut off (Arin closed or crashed, or the network dropped): it can be resumed or started over. */
     val interrupted: Boolean = false,
+    /** A built/rebuilt APK on the phone, offered in the chat with Install and Share buttons (absolute path in Arin's Linux or cache). */
+    val apkPath: String = "",
 )
 
 @Serializable

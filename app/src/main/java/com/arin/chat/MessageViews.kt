@@ -156,6 +156,18 @@ fun ArinMessage(
                     }
                 }
             }
+            if (message.apkPath.isNotBlank()) {
+                val apkCtx = LocalContext.current
+                val apkFile = remember(message.apkPath) { java.io.File(message.apkPath) }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 8.dp)) {
+                    androidx.compose.material3.Button(onClick = {
+                        runCatching { com.arin.builder.ApkInstaller.install(apkCtx, apkFile) }
+                    }) { Text("📲 Install") }
+                    androidx.compose.material3.OutlinedButton(onClick = {
+                        runCatching { com.arin.builder.ApkInstaller.share(apkCtx, apkFile) }
+                    }) { Text("Share / Save") }
+                }
+            }
             if (onResume != null || onStartOver != null) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 6.dp)) {
                     if (onResume != null) androidx.compose.material3.Button(onClick = onResume) { Text("Resume") }
