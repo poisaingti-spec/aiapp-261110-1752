@@ -3384,7 +3384,11 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
             var failure: String? = null
             withContext(Dispatchers.IO) { runCatching { planRun(run, userSaid, project?.id.orEmpty(), p.name, m, app) } }
             var workerAccepted = false
-            try {
+            // The reply's work and its ending are their own functions, kept out of this coroutine's try/catch/finally.
+            // Inline here, every suspension point inside the try got its own copy of the exception and finally paths:
+            // the method grew to ~175 000 instructions and ~800 registers, more than Android's runtime runs reliably —
+            // it crashed natively (SIGSEGV / "array_class->IsArrayClass()" in ChatViewModel$reply$1).
+            suspend fun work() {
                 // Models that can't see get every picture and video described for them (text read, content described).
                 val seenHistory = com.arin.selffix.VisionBridge.prepare(app, p, m, history) { run.status = it }.also { run.status = null }
                 val turns = Attachments.toTurns(p, seenHistory, projectMedia(project)).toMutableList()
@@ -3543,7 +3547,8 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                     val text = StringBuilder()
                     var streamRetries = 0
                     var formatFixes = 0
-                    val interrupted = try {
+                    // The model call, as its own function (kept out of the reply's big state machine; see work()).
+                    suspend fun stream(): Boolean = try {
                         while (true) {
                             // After a cut-off reply, send back what came so far and ask the model to carry on, so a
                             // retry continues from where it stopped instead of starting over.
@@ -3717,6 +3722,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                     } catch (e: SteerInterrupt) {
                         true
                     }
+                    val interrupted = stream()
                     if (interrupted) {
                         // Keep what was written so far, then continue with the person's new message.
                         val partial = text.toString()
@@ -4221,13 +4227,8 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                 ran.filter { it.kind != "steer" && it.ran }.let { steps ->
                     answer = com.arin.selffix.TaskSummary.ensure(answer, steps.map { it.command }, steps.lastOrNull()?.exitCode.let { it != null && it != 0 })
                 }
-            } catch (e: CancellationException) {
-                stopped = true
-                answer = run.liveText // Stop pressed: keep whatever arrived.
-            } catch (e: Throwable) {
-                failure = e.message ?: "Something went wrong."
-                com.arin.CrashLog.note(getApplication(), "Reply failed", "${p.label} · $m: ${failure}", e.stackTraceToString().take(4_000))
-            } finally {
+            }
+            fun finish() {
                 run.checkpointJob?.cancel()
                 run.checkpointJob = null
                 val seconds = if (thinkStart > 0) ((System.currentTimeMillis() - thinkStart) / 1000).toInt() else 0
@@ -4381,6 +4382,17 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                 if ((!ArinApp.inForeground || run.chat != chatKey()) && notifyOnReply && run.chat != TEMP_CHAT && !msg.failed) {
                     ReplyService.notifyReply(app, run.chat, run.chatTitle, msg.text)
                 }
+            }
+            try {
+                work()
+            } catch (e: CancellationException) {
+                stopped = true
+                answer = run.liveText // Stop pressed: keep whatever arrived.
+            } catch (e: Throwable) {
+                failure = e.message ?: "Something went wrong."
+                com.arin.CrashLog.note(getApplication(), "Reply failed", "${p.label} · $m: ${failure}", e.stackTraceToString().take(4_000))
+            } finally {
+                finish()
             }
         }
     }
