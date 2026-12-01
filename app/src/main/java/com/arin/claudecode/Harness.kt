@@ -65,6 +65,8 @@ object Harness {
 
     fun stream(model: String, system: String, turns: List<Turn>, purpose: String = "chat", tools: String = TOOLS, custom: Custom? = null): Flow<Delta> = channelFlow {
         val context = ctx()
+        // Custom APIs only borrow Claude Code's tools: the live feed names the model actually working, not "Claude".
+        val who = if (custom != null) com.arin.selffix.Worker.nice(model) else "Claude"
         if (!com.arin.terminal.Linux.installed(context)) throw LlmException("The Claude Code login needs Arin's Linux: Settings → Linux → Install Linux.")
         if (custom != null) {
             if (!ClaudeCode.installed(context)) throw LlmException("Claude Code isn't installed")
@@ -155,12 +157,12 @@ object Harness {
                                                 if (newBlock) { send(Delta.Text("\n\n")); newBlock = false }
                                                 // Some models (DeepSeek and others) write their reasoning as <think>…</think>
                                                 // inside the answer: it goes to the reasoning, not the reply.
-                                                com.arin.builder.LiveFeed.stream("Claude", it)
+                                                com.arin.builder.LiveFeed.stream(who, it)
                                                 for ((isThought, part) in thinkSplit.feed(it)) {
                                                     if (isThought) send(Delta.Thinking(part)) else { sentText = true; send(Delta.Text(part)) }
                                                 }
                                             }
-                                            "thinking_delta" -> d.optString("thinking").takeIf { it.isNotEmpty() }?.let { com.arin.builder.LiveFeed.stream("Claude (thinking)", it); send(Delta.Thinking(it)) }
+                                            "thinking_delta" -> d.optString("thinking").takeIf { it.isNotEmpty() }?.let { com.arin.builder.LiveFeed.stream("$who (thinking)", it); send(Delta.Thinking(it)) }
                                         }
                                     }
                                 }
@@ -170,7 +172,7 @@ object Harness {
                                 val c = o.optJSONObject("message")?.optJSONArray("content") ?: continue
                                 for (i in 0 until c.length()) {
                                     val b = c.optJSONObject(i) ?: continue
-                                    if (b.optString("type") == "tool_use") { toolRunning = true; com.arin.builder.LiveFeed.add("Claude ▸", describe(b)); send(Delta.Thinking("\n▸ " + describe(b) + "\n")) }
+                                    if (b.optString("type") == "tool_use") { toolRunning = true; com.arin.builder.LiveFeed.add("$who ▸", describe(b)); send(Delta.Thinking("\n▸ " + describe(b) + "\n")) }
                                 }
                             }
                             "user" -> toolRunning = false // the tool's result came back
@@ -182,7 +184,7 @@ object Harness {
                                 if (o.optBoolean("is_error") && !sentText) {
                                     val msg = o.optString("result").ifBlank { o.optString("subtype") }
                                     if (ClaudeLimit.isLimit(msg)) throw LlmException("CLAUDE_LIMIT: " + ClaudeLimit.hit(context, session.account.takeIf { it != "main" }, msg))
-                                    throw LlmException("Claude: " + msg.take(600))
+                                    throw LlmException("$who: " + msg.take(600))
                                 }
                                 if (!sentText) o.optString("result").takeIf { it.isNotBlank() }?.let { sentText = true; send(Delta.Text(it)) }
                             }
