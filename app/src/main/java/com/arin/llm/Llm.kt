@@ -73,8 +73,11 @@ object Llm {
                 // through the Claude Code harness for its tools and caching. If the harness can't start, the API is
                 // used directly exactly as before.
                 val app = com.arin.ArinApp.instance
+                // Build mode needs the code written back as files. Through the harness a Custom model wanders off with
+                // Bash (downloading SDKs, emulator images) for many minutes and returns no files, so builds go direct.
+                val building = conv.contains("|build:") || conv.startsWith("build:")
                 // The phone's own offline model is always used directly (the harness would only slow it down).
-                if (boss || !com.arin.claudecode.Harness.customOn(app) || !com.arin.terminal.Linux.installed(app) || LocalModel.isLocal(ep.baseUrl)) direct
+                if (boss || building || !com.arin.claudecode.Harness.customOn(app) || !com.arin.terminal.Linux.installed(app) || LocalModel.isLocal(ep.baseUrl)) direct
                 else kotlinx.coroutines.flow.flow {
                     var started = false
                     try {
