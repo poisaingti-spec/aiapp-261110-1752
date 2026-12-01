@@ -10,6 +10,8 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
+    <!-- Long builds run the phone's CPU hard; without this some phones (Samsung) kill Arin for "excessive CPU". -->
+    <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
     <!-- Run commands in Termux (the person grants this in Settings → Terminal). -->
     <uses-permission android:name="com.termux.permission.RUN_COMMAND" />
     <!-- Build mode: install the APKs it builds, and keep building with the screen off. -->

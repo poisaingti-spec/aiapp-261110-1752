@@ -64,6 +64,20 @@ jarTool uber-apk-signer patrickfav/uber-apk-signer 'uber-apk-signer-[0-9.]+\.jar
 step "bundletool (latest)"
 jarTool bundletool google/bundletool 'bundletool-all-[0-9.]+\.jar$' https://github.com/google/bundletool/releases/download/1.18.1/bundletool-all-1.18.1.jar $T/bundletool.jar bundletool
 
+# smali/baksmali (google/smali): a current assembler/disassembler. The old d2j-baksmali truncates smali files over
+# 65535 bytes, which corrupts the rebuild of any large app; these fat CLI jars assemble/disassemble big files correctly.
+step "smali/baksmali 3.0.9"
+SMV=3.0.9
+MC=https://repo1.maven.org/maven2/com/android/tools/smali
+for t in baksmali smali; do
+  dest=/opt/rea-android/$t.jar
+  if ! have "$t" "$SMV" || [ ! -s "$dest" ]; then
+    fetch "$MC/$t/$SMV/$t-$SMV-fat.jar" "$dest.new" "$t $SMV" && mv "$dest.new" "$dest" && mark "$t" "$SMV"
+  fi
+  printf '#!/bin/sh\nexec java -jar %s "$@"\n' "$dest" > /usr/local/bin/$t; chmod +x /usr/local/bin/$t
+  [ -s "$dest" ] && ok+=("$t $SMV") || bad+=("$t")
+done
+
 zipTool(){ # zipTool <name> <owner/repo> <regex> <fallback> <dir>
   latest "$1" "$2" "$3" "$4"
   if ! have "$1" "$TAG" || [ ! -d "$5" ]; then

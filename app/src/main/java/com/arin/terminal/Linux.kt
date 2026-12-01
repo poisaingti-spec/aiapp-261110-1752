@@ -193,10 +193,13 @@ object Linux {
         return r
     }
 
+    private fun File.readText2() = runCatching { if (exists()) readText().trim() else "" }.getOrDefault("")
     private fun toolkitMarker(context: Context) = File(base(context), "apk-toolkit-ready")
+    /** Bumped when the toolkit gains or changes a tool, so an existing install re-runs once to fetch it (now: smali/baksmali 3.0.9). */
+    private const val TOOLKIT_VERSION = "2"
 
     /** True when the full APK toolkit (jadx, dex2jar, bundletool, apktool, APKEditor, signer, Kotlin, Gradle…) is installed. */
-    fun apkToolkitReady(context: Context): Boolean = installed(context) && toolkitMarker(context).exists()
+    fun apkToolkitReady(context: Context): Boolean = installed(context) && toolkitMarker(context).readText2() == TOOLKIT_VERSION
 
     /**
      * ARIN-PROTECTED: apk-toolkit — every tool to decompile, compile, change, rebuild, sign and package apps, always the
@@ -211,7 +214,7 @@ object Linux {
         val script = context.assets.open("apk-toolkit-setup.sh").bufferedReader().use { it.readText() }
         File(rootfs(context), "root/.arin/setup-apk-toolkit.sh").writeText(script)
         val r = run(context, DPKG_REPAIR + "bash /root/.arin/setup-apk-toolkit.sh", timeoutMs = 60 * 60_000L, onOutput = log)
-        if (r.combined().contains("APK_TOOLKIT_READY")) toolkitMarker(context).writeText("ok")
+        if (r.combined().contains("APK_TOOLKIT_READY")) toolkitMarker(context).writeText(TOOLKIT_VERSION)
         return r
     }
 

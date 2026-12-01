@@ -192,11 +192,31 @@ fun ChatScreen(
 
     vm.crashReport?.let { report ->
         val clip = androidx.compose.ui.platform.LocalClipboardManager.current
+        val ctx = androidx.compose.ui.platform.LocalContext.current
+        // A "too much battery or CPU" kill (common on Samsung during a long build): the real cure is letting Arin run
+        // without battery limits, so offer that straight from the dialog.
+        val cpuKill = report.contains("battery or CPU", true) || report.contains("EXCESSIVE", true)
         androidx.compose.material3.AlertDialog(
             onDismissRequest = { vm.dismissCrash() },
             title = { Text("Arin closed unexpectedly last time") },
             text = {
                 Column(Modifier.heightIn(max = 360.dp).verticalScroll(androidx.compose.foundation.rememberScrollState())) {
+                    if (cpuKill) {
+                        Text("Your phone stopped Arin because a long build used the CPU hard in the background. To stop this " +
+                            "happening, let Arin keep running without battery limits.", style = MaterialTheme.typography.bodyMedium)
+                        androidx.compose.material3.Button(onClick = {
+                            runCatching {
+                                ctx.startActivity(android.content.Intent(
+                                    android.provider.Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+                                    android.net.Uri.parse("package:" + ctx.packageName),
+                                ).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
+                            }.onFailure {
+                                runCatching { ctx.startActivity(android.content.Intent(
+                                    android.provider.Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
+                                    .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)) }
+                            }
+                        }, modifier = Modifier.padding(top = 8.dp, bottom = 12.dp)) { Text("Allow unrestricted battery") }
+                    }
                     Text(
                         "Copy this report and send it to get the crash fixed. It's also saved in Logs (side panel).\n\n" + report.take(3_000),
                         style = MaterialTheme.typography.bodySmall,
