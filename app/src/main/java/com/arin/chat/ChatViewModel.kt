@@ -488,9 +488,21 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
     var approvingTool by mutableStateOf(false)
         private set
 
-    private fun shorten(text: String, max: Int = 20_000): String =
-        if (text.length <= max) text
-        else text.take(4_000) + "\n…(${text.length - max} characters skipped)…\n" + text.takeLast(max - 4_000)
+    private fun shorten(text: String, max: Int = 20_000): String {
+        if (text.length <= max) return text
+        // Full power, low credit: when a big command/tool output must be trimmed, keep the head, the tail AND the
+        // error/warning lines from the middle — so the model still gets everything it needs to act, in far fewer tokens.
+        val cap = if (saveCredits) minOf(max, 9_000) else max
+        if (text.length <= cap) return text
+        val head = text.take(if (saveCredits) 2_500 else 4_000)
+        val tail = text.takeLast(cap - head.length - 1_500)
+        val errors = if (saveCredits) text.lineSequence()
+            .filter { Regex("""(?i)\b(error|fail(ed|ure)?|exception|fatal|cannot|unresolved|not found|denied)\b""").containsMatchIn(it) }
+            .map { it.trim() }.filter { it.length in 6..300 }.distinct().take(25).joinToString("\n").ifBlank { "" }
+        else ""
+        val mid = if (errors.isNotBlank()) "\n…(middle skipped; the error lines in it:)\n$errors\n…\n" else "\n…(${text.length - cap} characters skipped)…\n"
+        return head + mid + tail
+    }
 
     // ---- MCP servers ----
 
@@ -3869,7 +3881,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                             val moved = if (action == null) r.cwd?.takeIf { it != wd }?.also { setWorkDir(run.chat, it) } else null
                             if (action != null && action !is Prompt.AgentAction.Read && r.exitCode == 0) run.retries.changed()
                             if (action == null) run.retries.record(cmd!!, wd, r.exitCode == 0, r.combined().takeLast(300))
-                            com.arin.data.CommandRun(label, r.forModel() + (moved?.let { "\n(working folder is now $it)" } ?: ""), r.exitCode)
+                            com.arin.data.CommandRun(label, (if (saveCredits) shorten(r.combined()) else r.forModel()) + (moved?.let { "\n(working folder is now $it)" } ?: ""), r.exitCode)
                         }
                         // A search that just found nothing (grep/find exit 1, a closed pipe) is not an error: no red ✗, no research.
                         val step = if (step0.ran && com.arin.selffix.TeamWork.nothingFound(step0.exitCode, step0.output))
