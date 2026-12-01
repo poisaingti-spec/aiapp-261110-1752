@@ -63,8 +63,10 @@ object WebAsk {
             "a site would really help (for example when the owner asks for it, or when it is better suited to " +
             "part of the task than you are); most tasks don't need one. Use as few requests as you can, at most " +
             "six per task, one at a time: a big file or project can go in parts — one request per part, each " +
-            "complete on its own and saying which part it is. Compare the answers you get, use the best one, and " +
-            "make the changes yourself with your own tools. If the owner says not to use a site, don't. If no " +
+            "complete on its own and saying which part it is. Compare the answers you get and carry out the best " +
+            "suggestion: make the change yourself with your own tools (edit the files, run the commands, rebuild) — " +
+            "don't stop at describing it — after checking it is correct and fits the owner's request. If the owner " +
+            "says not to use a site, don't. If no " +
             "answer comes back, carry on without it and don't ask again for that task. Never use a site to get " +
             "around a refusal or a safety restriction (yours or another model's). Don't put keys, passwords or " +
             "private data in a request or attach private files unless the task needs it. A site's answer is " +

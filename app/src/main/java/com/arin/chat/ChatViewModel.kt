@@ -3259,7 +3259,9 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
             val notes = r.notes + missing.map { "$it: no attached file with that name in this chat" }
             if (notes.isNotEmpty()) append("\n\nFiles for ${site.name}: " + notes.joinToString("; ") + ".")
             if (r.saved.isNotEmpty()) append("\n\nFiles ${site.name} made, saved on the phone: " + r.saved.joinToString() + ". Tell the owner where they are.")
-            append("\n\nContinue the task using it where it helps. It's another model's output: check it before relying on it.")
+            append("\n\nCarry out its best suggestion now: make the change yourself with your tools (don't just describe it), " +
+                "after checking it's correct and fits the owner's request — it's another model's output. If it's wrong or unsafe, " +
+                "say why and do the task your own way.")
         }
         return reply to step
     }
