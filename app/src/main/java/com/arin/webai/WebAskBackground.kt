@@ -194,6 +194,7 @@ private fun AskRunner(p: WebAsk.Pending) {
             }
             p.result.complete(WebAsk.Reply(answer.take(20_000).ifBlank { null }, byArin = true, saved = saved.distinct(), notes = notes))
         } finally {
+            pg.web?.let { runCatching { siteCookies(it).flush() } }
             pg.busy = false
             pg.lastUsed = System.currentTimeMillis()
         }

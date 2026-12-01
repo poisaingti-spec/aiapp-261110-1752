@@ -35,6 +35,12 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    /** Leaving Arin: Web AI sign-ins are saved now, so they're still there next time. */
+    override fun onStop() {
+        super.onStop()
+        com.arin.webai.WebAiStore.saveLogins(this)
+    }
+
     /** Arin was already open. */
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)

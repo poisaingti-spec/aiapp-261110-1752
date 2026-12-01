@@ -373,7 +373,7 @@ internal fun SitePage(site: WebAiSite, onClose: () -> Unit) {
         }
     }
 
-    DisposableEffect(site.id) { onDispose { closePopup(); web?.let { runCatching { it.stopLoading(); it.destroy() } }; web = null } }
+    DisposableEffect(site.id) { onDispose { closePopup(); web?.let { runCatching { siteCookies(it).flush(); it.stopLoading(); it.destroy() } }; web = null } }
 
     found?.let { list ->
         AlertDialog(
