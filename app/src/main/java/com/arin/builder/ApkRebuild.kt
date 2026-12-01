@@ -73,6 +73,28 @@ object ApkRebuild {
     class RebuildError(message: String) : Exception(message)
 
     /**
+     * The real reason a rebuild failed, in plain words: the exception line and the file it names, not the end of a Java
+     * stack trace (which only says where inside the tool it happened).
+     */
+    internal fun cause(log: String): String {
+        val lines = log.lines().map { it.trim() }.filter { it.isNotEmpty() }
+        val real = lines.filter { !it.startsWith("at ") && !it.startsWith("...") }
+        val exc = real.firstOrNull { Regex("""(Exception|Error)\b[:\s]|\berror:|\bW: |failed""", RegexOption.IGNORE_CASE).containsMatchIn(it) }
+        val causedBy = real.lastOrNull { it.startsWith("Caused by:") }
+        val file = (listOfNotNull(causedBy, exc) + real).joinToString(" ").take(6_000).split(Regex("""[\s:'"(),]+"""))
+            .firstOrNull { '/' in it && Regex("""(^|/)(res|smali\w*|assets|root)/|AndroidManifest\.xml""").containsMatchIn(it) }
+        val why = (causedBy ?: exc ?: real.lastOrNull() ?: "Rebuild failed.").replace(Regex("""^(Caused by: )?([\w$]+\.)+"""), "").take(300)
+        val plain = when {
+            Regex("(?i)xmlpull|xml|parse|unexpected|tag|attribute").containsMatchIn(why) -> "An edited XML file has a mistake the tool can't read"
+            Regex("(?i)smali|dex|register|invoke|method").containsMatchIn(why) -> "An edited smali (code) file has a mistake"
+            Regex("(?i)no such file|not found|FileNotFound|scanDirectory|directory").containsMatchIn(why) -> "A file or folder the rebuild needs is missing or in the wrong place"
+            Regex("(?i)OutOfMemory|heap").containsMatchIn(why) -> "The phone ran out of memory during the rebuild"
+            else -> "The rebuild tool reported an error"
+        }
+        return "$plain" + (file?.let { " (in $it)" } ?: "") + ". Tool's message: $why"
+    }
+
+    /**
      * Rebuilds and signs [projectLinuxPath] (a decoded-project folder, or an already-built APK), returning the
      * finished signed APK copied into the app's cache. Progress lines are reported through [log].
      */
@@ -94,7 +116,7 @@ object ApkRebuild {
             onOutput = log,
         )
         if (r.exitCode != 0 || r.error != null) {
-            throw RebuildError(r.error ?: r.stderr.trim().takeLast(400).ifBlank { "Rebuild failed." })
+            throw RebuildError(r.error ?: cause(r.stderr + "\n" + r.stdout))
         }
         // The helper prints the finished APK's Linux path on its last stdout line.
         val printed = r.stdout.trim().lines().lastOrNull { it.isNotBlank() }?.trim()
