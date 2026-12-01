@@ -76,7 +76,7 @@ object Llm {
                 // Build mode: the model gets every tool and works in its own project folder (Arin collects the files).
                 val building = conv.contains("|build:") || conv.startsWith("build:")
                 // The phone's own offline model is always used directly (the harness would only slow it down).
-                if (boss || !com.arin.claudecode.Harness.customOn(app) || !com.arin.terminal.Linux.installed(app) || LocalModel.isLocal(ep.baseUrl)) direct
+                if (boss || conv in directConvs || !com.arin.claudecode.Harness.customOn(app) || !com.arin.terminal.Linux.installed(app) || LocalModel.isLocal(ep.baseUrl)) direct
                 else kotlinx.coroutines.flow.flow {
                     var started = false
                     try {
@@ -92,6 +92,9 @@ object Llm {
             }
         }
     }
+
+    /** Conversations (a build whose harness failed) that now go straight to their API, without the Claude harness. */
+    val directConvs: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
 
     /** Hosts that refused "stream_options" (usage reports): asked without it from then on. */
     private val noUsage = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()

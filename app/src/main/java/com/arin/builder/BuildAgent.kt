@@ -1351,10 +1351,21 @@ class BuildAgent(
         val toWorkers = pool.isNotEmpty()
         // Through the Claude harness your Custom model works like Claude in its app: a real project folder, a terminal,
         // the JDK, Android SDK and Gradle — it compiles and fixes the code itself, and Arin collects the files it changed.
-        val ws = if (toWorkers) null else workspace.prepare()
+        var ws = if (toWorkers || harnessFailed) null else workspace.prepare()
         val working = mutableListOf(
             if (toWorkers) ChatMessage(Role.USER, workerSafe(prompt + helperPlan + steeringNote(), seenText))
             else ChatMessage(Role.USER, prompt + seenText + helperPlan + steeringNote() + (ws?.note ?: ""), seenFiles))
+        val mainConv = "$buildTab|build:$memKey"
+        // If the harness breaks or brings back no files, the same model, key and API write the code directly instead.
+        fun dropHarness(why: String): Boolean {
+            val w = ws ?: return false
+            harnessFailed = true
+            com.arin.llm.Llm.directConvs += mainConv
+            step(BuildEvent.Kind.STEP, "The Claude harness $why — writing the code directly with ${nice(req.model)} instead")
+            working[0] = ChatMessage(Role.USER, working[0].text.replace(w.note, ""), working[0].attachments)
+            ws = null
+            return true
+        }
         var wi = 0
         var target: Target = pool.firstOrNull() ?: bossTarget()
         val workSystem = if (target.worker) workerSystem(system) else system
@@ -1413,6 +1424,7 @@ class BuildAgent(
                 }
             }; false } catch (e: SteerNow) { true } catch (e: Exception) {
                 if (e is kotlinx.coroutines.CancellationException) throw e
+                if (!target.worker && dropHarness("failed (${e.message.orEmpty().take(80)})")) continue
                 // ARIN-PROTECTED: watchdog — your main model didn't answer: Arin (ordinary code, no AI) keeps everything
                 // written so far, waits and asks again twice; then it stops with the work saved, so "try again" resumes.
                 if (!target.worker && e !is kotlinx.coroutines.CancellationException && primaryFails < 2) {
@@ -1444,6 +1456,9 @@ class BuildAgent(
             }
             // The worker never saw hidden values (keys in the owner's own code): the files it wrote get them back.
             val masked = sb.toString() + (if (target.worker) "" else ws?.collect(sb.toString()).orEmpty())
+            if (!target.worker && ws != null && files.isEmpty() && !masked.contains("=== FILE:") && !masked.contains("<ask_helper") && !masked.contains("=== EDIT:") &&
+                WebTools.searchTag.find(masked) == null && WebTools.fetchTag.find(masked) == null &&
+                dropHarness("brought back no files")) continue
             val reply = if (toWorkers) com.arin.selffix.Delegation.Brief.restore(masked, workerHidden) else masked
             // A worker that refuses: the same task goes to the next worker; after the last one, to your model.
             // ARIN-PROTECTED: outcome-classes — a refusal is classified (and told apart from a technical failure) with
@@ -1524,6 +1539,8 @@ class BuildAgent(
     private var lastWorker = ""
 
     private val workspace = HarnessWorkspace()
+    /** The harness failed once in this build: the rest of it talks to the API directly. */
+    private var harnessFailed = false
 
     /**
      * The project folder your Custom model works in through the Claude harness (like Claude's own app: a terminal, the JDK,
