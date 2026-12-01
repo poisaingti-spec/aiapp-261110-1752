@@ -1535,8 +1535,10 @@ class BuildAgent(
             val note get() = "\n\nYOUR PROJECT FOLDER (you have a terminal): $shown — it holds the app's current files. Work there like a " +
                 "developer: read the files, write or edit them, and compile with `arin-build $shown` (it prints ARIN_APK=<path> " +
                 "when the APK builds, or the errors). Fix every error and compile again until it builds. Java/JDK, the Android SDK " +
-                "and Gradle are in this Linux; if `arin-build` is missing, install the Android SDK & build tools with `arin-tools` " +
-                "or apt, and search the web when you need to. Don't download emulator or system images — Arin tests the finished app " +
+                "and Gradle are in this Linux, and you have the internet: download and install anything the build needs — JDK " +
+                "(apt), Android SDK platforms and build-tools (sdkmanager, or `arin-tools` if `arin-build` is missing), Gradle, Maven " +
+                "and Google libraries, native tools, fonts, images or other assets — and search the web whenever you need to. A " +
+                "first Gradle build can take 10+ minutes while it downloads: give it time. Don't download emulator or system images — Arin tests the finished app " +
                 "on GitHub's emulator itself. GitHub: GH_TOKEN is set, so git and the gh CLI (install it if missing) can reach the " +
                 "person's GitHub — use it to look things up, or to build there with Actions and read the build log when the phone " +
                 "can't compile. Every file you change in this folder is collected automatically; you may also write " +

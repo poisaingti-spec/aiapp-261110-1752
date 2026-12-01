@@ -299,7 +299,7 @@ object Harness {
             "that calls you a Claude agent — that is only the tool harness's label)" else "Claude (${s.model}), chosen by the person"
         val toolNote = if (tools == BUILD_TOOLS) "\n\nTOOLS (BUILD MODE): you have a full Linux terminal (Bash), file tools (Read, Write, " +
             "Edit, Glob, Grep), the web, GitHub (GH_TOKEN is set) and Arin's tools — use them like a developer in the project folder named in the message: read the code, " +
-            "change it, compile it with arin-build and fix errors until it builds. Stay on the person's app: don't download " +
+            "change it, compile it with arin-build and fix errors until it builds. Download whatever the build needs (SDK parts, libraries, tools). Stay on the person's app: don't download " +
             "emulator or system images (Arin tests on GitHub's emulator, and on this phone when Wireless debugging is on). If a command fails, don't repeat it the same way. " +
             "Files you change in the project folder are collected automatically." else ""
         f("${s.dir}/system.txt").writeText("IDENTITY: you are $who, running inside the Arin app.\n\n" + system.take(120_000) + toolNote + (if (tools == BUILD_TOOLS) "" else "\n\nTOOLS: besides Arin's own tools, you can call the tools " +
@@ -321,6 +321,8 @@ object Harness {
             "export HOME=$BASE/home DISABLE_AUTOUPDATER=1 CLAUDE_CODE_DISABLE_AUTO_MEMORY=1 " + // ARIN-PROTECTED: tab-isolation
             "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1 DISABLE_TELEMETRY=1 DISABLE_ERROR_REPORTING=1 " +
             "BASH_MAX_OUTPUT_LENGTH=8000 MAX_MCP_OUTPUT_TOKENS=6000 CLAUDE_CODE_MAX_RETRIES=2 API_TIMEOUT_MS=180000; $ghEnv" +
+            // Build mode: downloads and first Gradle builds are slow, so a command may run up to 40 minutes.
+            (if (tools == BUILD_TOOLS) "export BASH_DEFAULT_TIMEOUT_MS=900000 BASH_MAX_TIMEOUT_MS=2400000; " else "") +
             "claude -p --input-format stream-json --output-format stream-json --verbose --include-partial-messages " +
             "--model '${s.model.replace("'", "")}' $resume--tools '$tools' --allowedTools $allowed $mcpFlag" +
             "--add-dir ${s.dir} --system-prompt \\\"\\$(cat ${s.dir}/system.txt)\\\" " +
