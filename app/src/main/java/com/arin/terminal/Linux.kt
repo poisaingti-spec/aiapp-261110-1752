@@ -48,6 +48,9 @@ object Linux {
 
     fun installed(context: Context): Boolean = marker(context).exists() && File(rootfs(context), "bin").exists()
     fun nodeReady(context: Context): Boolean = installed(context) && nodeMarker(context).exists()
+    /** REA's program is installed in this Linux (npm puts it in /usr/local/bin), whether or not it's running. */
+    fun reaInstalled(context: Context): Boolean = installed(context) &&
+        listOf("usr/local/bin/rea", "usr/bin/rea", "root/.npm-global/bin/rea").any { File(rootfs(context), it).exists() }
 
     /** Ubuntu's name for this phone's processor family, or null if PRoot isn't bundled for it. */
     private fun ubuntuArch(): String? = when (Build.SUPPORTED_ABIS.firstOrNull()) {

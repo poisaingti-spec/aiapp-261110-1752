@@ -101,7 +101,7 @@ chat/ChatViewModel.kt|research-first-error-help|b63ac9227522
 chat/ChatViewModel.kt|research-first-error-help|bc6a01da0912
 chat/ChatViewModel.kt|self-update-only-arin|891e1c587697
 chat/ChatViewModel.kt|smart-thinking|65c24059fc82
-chat/ChatViewModel.kt|tab-isolation|4c4662e440b3
+chat/ChatViewModel.kt|tab-isolation|03dc93a85e4f
 chat/ChatViewModel.kt|tab-isolation|5c376ced6855
 chat/ChatViewModel.kt|tab-isolation|8815e8df9fba
 chat/ChatViewModel.kt|tab-memory|4e9e38d8bbb4
@@ -191,7 +191,7 @@ selffix/RuleIntegrity.kt|rule-integrity|153cf38d82db
 selffix/SelfUpdateRules.kt|Arin|9433b6f2cd31
 selffix/SelfUpdateRules.kt|files an update may never touch|c770320405ef
 selffix/SelfUpdateRules.kt|self-update-only-arin|4f32a69ea707
-selffix/TabIsolation.kt|tab-isolation|cb9bc99bcdfd
+selffix/TabIsolation.kt|tab-isolation|c834ec8566f1
 selffix/TabScope.kt|strict-tab-scope|e91491b70ae0
 selffix/TaskSummary.kt|ask-before-building|7f02b8954f8a
 selffix/TaskSummary.kt|exact-request|d66a722bcbff

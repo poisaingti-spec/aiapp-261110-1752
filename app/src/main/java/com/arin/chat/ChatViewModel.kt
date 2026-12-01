@@ -185,7 +185,19 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
     // ---- Each chat's own working folder (survives restarts; one chat's `cd` never moves another chat) ----
     private val workDirs = java.util.concurrent.ConcurrentHashMap<String, String>()
     private val workDirPrefs by lazy { getApplication<Application>().getSharedPreferences("arin-workdirs", android.content.Context.MODE_PRIVATE) }
-    fun workDirOf(chat: String): String? = workDirs[chat] ?: workDirPrefs.getString(chat, null)?.also { workDirs[chat] = it }
+    fun workDirOf(chat: String): String? = workDirs[chat] ?: workDirPrefs.getString(chat, null)?.also { workDirs[chat] = it } ?: chatHome(chat)
+
+    /**
+     * Tab isolation (owner's strict rule): a chat that hasn't moved anywhere yet starts in its OWN folder in Arin's Linux,
+     * not the shared home folder where other tabs' files are — so a new chat doesn't find (and pick up) another tab's work.
+     */
+    private fun chatHome(chat: String): String? {
+        val app = getApplication<Application>()
+        if (!com.arin.terminal.Linux.installed(app)) return null
+        val dir = "/root/chats/" + chat.replace(Regex("[^A-Za-z0-9_-]"), "_").take(60)
+        runCatching { java.io.File(com.arin.terminal.Linux.rootfs(app), dir.trimStart('/')).mkdirs() }
+        return dir
+    }
     fun setWorkDir(chat: String, dir: String) { workDirs[chat] = dir; workDirPrefs.edit().putString(chat, dir).apply() }
 
     /** The open chat's running reply, if any. */
@@ -1224,10 +1236,11 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                     found.take(6).joinToString("; ") { it.title.take(60) } to false
             }
             "remember" -> {
-                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) { addMemory(arg("fact")) }
+                // Tab isolation: saved for the Claude Code tab only, never shown in another tab.
+                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) { remember(arg("fact"), CC_MEMORY_SCOPE) }
                 "Saved to Arin's memory." to false
             }
-            "recall" -> (memories.joinToString("\n") { "- " + it.text }.ifBlank { "Nothing saved yet." }) to false
+            "recall" -> (memories.filter { it.visibleIn(CC_MEMORY_SCOPE) }.joinToString("\n") { "- " + it.text }.ifBlank { "Nothing saved yet." }) to false
             "make_movie" -> {
                 val script = arg("script")
                 if (script.isBlank()) return "Give the script or idea." to true
@@ -3346,11 +3359,13 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         // The Rebuild chat gets the terminal tools (to decode/edit/rebuild APKs) but NOT REA, so it never nags to install REA.
         val useTerminal = terminalOn || reaChat || isRebuildChat()
         // REA (reverse engineering) is allowed only in the chat named "Reverse engineering"; other chats run normal.
-        val servers = mcpServers.filter { it.enabled && (reaChat || it.name != com.arin.mcp.Mcp.REA.name) } +
+        val servers = mcpServers.filter { it.enabled && (reaChat || it.name != com.arin.mcp.Mcp.REA.name) }
+            .map { if (it.name == com.arin.mcp.Mcp.REA.name) com.arin.mcp.Mcp.REA.copy(enabled = true) else it } +
             (if (reaChat && mcpServers.none { it.name == com.arin.mcp.Mcp.REA.name && it.enabled }) listOf(com.arin.mcp.Mcp.REA) else emptyList())
         val activeNames = servers.map { it.name }.toSet()
         val memoryFlag = memoryOn && !temporary
-        val memoryList = if (memoryFlag) memories.toList() else emptyList()
+        // Tab isolation (owner's strict rule): only this chat's own memories and the owner's own Settings facts.
+        val memoryList = if (memoryFlag) memories.filter { it.visibleIn(chatKey()) } else emptyList()
         val deep = deepResearch
         val searchFlag = webSearch || deep
         val useSearch = webSearch || deep
@@ -3431,8 +3446,8 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                     searchFlag, memoryFlag, memoryList, project, useTerminal, com.arin.mcp.Mcp.promptSection(activeNames, compact = saveCredits || com.arin.selffix.CreditSaver.on(getApplication())),
                     terminalInfo = com.arin.terminal.Shell.describe(app) +
                         (workDirOf(run.chat)?.let { " This chat's commands start in $it (where its last command ended; `cd` to change it)." } ?: ""),
-                    // ARIN-PROTECTED: tab-isolation — other chats are listed only when the owner asks for an earlier chat here.
-                    pastChats = if (memoryFlag && com.arin.selffix.TabIsolation.asksPastChats(userSaid)) withContext(Dispatchers.IO) { runCatching { store.recentTitles(run.chat) }.getOrDefault("") } else "",
+                    // ARIN-PROTECTED: tab-isolation — other chats are never listed here (owner's strict rule, 2026-12-01).
+                    pastChats = "",
                     aboutPerson = aboutYou,
                     howToAnswer = howToAnswer,
                     style = replyStyle,
@@ -3446,16 +3461,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                         usedTerminal = history.takeLast(8).any { it.commands.isNotEmpty() },
                         reaChat = reaChat,
                     ),
-                ) + latestBuildInfo(run.chat) + (if (reaChat && com.arin.mcp.Mcp.status(com.arin.mcp.Mcp.REA.name) == null)
-                    "\n\nREA STATUS (live, from the app): REA is switched ON for this chat but it is NOT installed or not running, " +
-                    "so its tools are unavailable. Don't claim it works and don't try to install it with terminal commands. " +
-                    "If asked, say it isn't installed yet and that the person should tap \"Install REA\" above the message box " +
-                    "(or Settings → Linux → Install Linux + REA)."
-                else if (reaChat) "\n\nREA STATUS (live, from the app): REA is ON and connected in this chat." else
-                    "\n\nREA STATUS (live, from the app — this overrides anything in memory or past chats): REA is OFF in this chat. " +
-                    "It is not connected here and its tools can't be called. Any remembered REA facts (tool counts, versions, " +
-                    "'connected') describe OTHER chats, not this one. If asked whether REA is active here, answer plainly: no, " +
-                    "and it can be switched on for this chat from the ⋮ menu → Activate reverse engineering (REA).")
+                ) + latestBuildInfo(run.chat) + reaStatusNote(reaChat)
                 if (helperTalk && godmodeGateway) system += "\n\nHELPER TALK IS ON: delegate this request through <ask_worker> so G0DM0D3 can assign its helper/reviewer stage. Never contact the helper directly."
                 if (godmodeGateway) system += "\n\nMAIN MODEL: you are ${com.arin.selffix.Worker.nice(m)}, Arin's main model chosen by the person in Settings. " +
                     "YOUR ROLE IS ONLY TO DIRECT, INSPECT, CHECK AND BUILD. ALL heavy work (writing or changing code, research, analysis, long " +
@@ -4241,7 +4247,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                 run.checkpointJob?.cancel()
                 run.checkpointJob = null
                 val seconds = if (thinkStart > 0) ((System.currentTimeMillis() - thinkStart) / 1000).toInt() else 0
-                if (memoryFlag) Prompt.memories(answer).forEach { remember(it) }
+                if (memoryFlag) Prompt.memories(answer).forEach { remember(it, run.chat) } // this chat's own (tab isolation)
                 // The model asked to change Arin itself: start a self-update build.
                 // Updating Arin itself: only on the person's order, otherwise offer an "Update Arin now" button.
                 var pendingBuild = ""
@@ -4607,6 +4613,54 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
     /** REA is switched on in the open chat but isn't installed/connected: the chat shows an Install REA bar. */
     var reaMissing by mutableStateOf(false)
 
+    /** REA's program is in Arin's Linux (installed), whether or not it is running right now. */
+    fun reaInstalled(): Boolean = com.arin.terminal.Linux.reaInstalled(getApplication())
+
+    /** REA is being started from the chat's "Start REA" button. */
+    var reaStarting by mutableStateOf(false)
+        private set
+
+    /** Starts (or restarts) REA when it is installed but not running — "installed" is never reported as "not installed". */
+    fun startRea() {
+        if (reaStarting) return
+        val app = getApplication<Application>()
+        reaStarting = true
+        notice = "Starting REA… (the first start can take up to a minute)"
+        ArinApp.scope.launch {
+            val problems = runCatching { com.arin.mcp.Mcp.connectAll(app, listOf(com.arin.mcp.Mcp.REA), canStart = true) }.getOrElse { listOf(it.message ?: "failed") }
+            val ok = com.arin.mcp.Mcp.status(com.arin.mcp.Mcp.REA.name) != null
+            withContext(Dispatchers.Main) {
+                reaStarting = false
+                reaMissing = !ok
+                notice = if (ok) "REA is running in this chat." else "REA didn't start: " + problems.joinToString("; ").take(240)
+            }
+        }
+    }
+
+    /**
+     * What the main model is told about REA in this chat (kept out of the reply's work(): see there). An installed REA
+     * that isn't running is never called "not installed".
+     */
+    private fun reaStatusNote(reaChat: Boolean): String = when {
+        reaChat && com.arin.mcp.Mcp.status(com.arin.mcp.Mcp.REA.name) != null ->
+            "\n\nREA STATUS (live, from the app): REA is ON and connected in this chat."
+        reaChat && reaInstalled() ->
+            "\n\nREA STATUS (live, from the app): REA IS INSTALLED and switched on for this chat, but it isn't running right now " +
+                "(it didn't start in time), so its tools are unavailable for this reply. Never say REA isn't installed. Tell the person " +
+                "to tap \"Start REA\" above the message box (or just send the request again), and don't try to install or start it " +
+                "with terminal commands."
+        reaChat ->
+            "\n\nREA STATUS (live, from the app): REA is switched ON for this chat but it is NOT installed, " +
+                "so its tools are unavailable. Don't claim it works and don't try to install it with terminal commands. " +
+                "If asked, say it isn't installed yet and that the person should tap \"Install REA\" above the message box " +
+                "(or Settings → Linux → Install Linux + REA)."
+        else ->
+            "\n\nREA STATUS (live, from the app — this overrides anything in memory or past chats): REA is OFF in this chat. " +
+                "It is not connected here and its tools can't be called. Any remembered REA facts (tool counts, versions, " +
+                "'connected') describe OTHER chats, not this one. If asked whether REA is active here, answer plainly: no, " +
+                "and it can be switched on for this chat from the ⋮ menu → Activate reverse engineering (REA)."
+    }
+
     /** REA turned on for THIS chat from the ⋮ menu (the "Reverse engineering" chat always has it on). */
     var reaOn by mutableStateOf(false)
         private set
@@ -4616,11 +4670,11 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
 
     fun toggleRea(on: Boolean) {
         reaOn = on
-        reaMissing = on && !com.arin.terminal.Linux.installed(getApplication())
+        reaMissing = on && !reaInstalled()
         if (on) {
             if (!terminalOn) { terminalOn = true; settings.terminalOn = true }
             notice = when {
-                !com.arin.terminal.Linux.installed(getApplication()) ->
+                !reaInstalled() ->
                     "REA is on for this chat. Install Linux and REA in Settings → Linux first, then it will work here."
                 com.arin.mcp.Mcp.status(com.arin.mcp.Mcp.REA.name) == null ->
                     "REA is on for this chat. It starts on your next message (first start takes a few seconds)."
@@ -4644,7 +4698,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
             reaOn = chat.reaOn
             title = chat.title
             chatBuildState = null
-            reaMissing = reaActive() && !com.arin.terminal.Linux.installed(getApplication())
+            reaMissing = reaActive() && !reaInstalled()
             chatPinned = chat.pinned
             chatId = chat.id
             title = chat.title
@@ -4772,14 +4826,16 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
 
     // ---------------- Memory ----------------
 
-    private fun remember(fact: String) {
-        if (memoryStore.add(fact)) {
+    /** Saves [fact] for [chat] only ("" with [owner] = the owner's own fact for every chat). Tab isolation. */
+    private fun remember(fact: String, chat: String, owner: Boolean = false) {
+        if (memoryStore.add(fact, chat, owner)) {
             memories.clear()
             memories.addAll(memoryStore.list())
         }
     }
 
-    fun addMemory(fact: String) = remember(fact)
+    /** The owner's own fact from Settings → Memory: shared with every chat. */
+    fun addMemory(fact: String) = remember(fact, "", owner = true)
 
     fun forget(m: Memory) {
         memoryStore.remove(m.id)
@@ -5238,6 +5294,8 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         const val REBUILD_TITLE = "Rebuild APK"
         /** Key for a temporary (unsaved) chat's running reply. */
         const val TEMP_CHAT = "__temporary_chat__"
+        /** The Claude Code tab's own memory scope (tab isolation). */
+        const val CC_MEMORY_SCOPE = "claude-code"
 
         /** Arin's source repository, set when this build of Arin was made; changeable in Settings → GitHub. */
         /** An error meaning the model wrote a tool/function call its service rejected (not a problem the person must fix). */

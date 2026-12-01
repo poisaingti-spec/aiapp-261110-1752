@@ -157,7 +157,8 @@ fun SettingsScreen(vm: ChatViewModel, onBack: () -> Unit, openClaudeCode: Boolea
                 }
                 vm.memories.forEach { m ->
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text("• " + m.text, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+                        // Tab isolation: what a model saved in a chat stays in that chat; only what you add here is for every chat.
+                        Text("• " + m.text + (if (m.chat.isNotEmpty()) "  (one chat only)" else ""), style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
                         TextButton(onClick = { vm.forget(m) }) { Text("Forget") }
                     }
                 }
