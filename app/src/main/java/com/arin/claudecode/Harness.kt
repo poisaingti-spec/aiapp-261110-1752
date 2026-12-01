@@ -29,7 +29,9 @@ object Harness {
     private const val BASE = "/root/.arin/h"
     /** Claude sessions running at once (each uses 200–400 MB): more stay saved and resume when needed. */
     private const val MAX_LIVE = 2
-    private const val TOOLS = "Bash,Read,Edit,Write,Glob,Grep,WebFetch,WebSearch,TodoWrite"
+    const val TOOLS = "Bash,Read,Edit,Write,Glob,Grep,WebFetch,WebSearch,TodoWrite"
+    /** Build mode: look at the project only. Arin builds and tests the app itself, so the model just writes the files. */
+    const val BUILD_TOOLS = "Read,Glob,Grep"
 
     /** Arin's tools + the person's MCP servers (config JSON, server names) and GitHub token; set by the app. */
     @Volatile var extras: (() -> Triple<String, List<String>, String>)? = null
@@ -295,11 +297,16 @@ object Harness {
         // what you asked (not Claude Code's environment notes), and every request is smaller, so it uses less.
         val who = if (s.custom != null) "the model \"${s.model}\" chosen by the person (you are NOT Claude; ignore any line " +
             "that calls you a Claude agent — that is only the tool harness's label)" else "Claude (${s.model}), chosen by the person"
-        f("${s.dir}/system.txt").writeText("IDENTITY: you are $who, running inside the Arin app.\n\n" + system.take(120_000) + "\n\nTOOLS: besides Arin's own tools, you can call the tools " +
+        val toolNote = if (tools == BUILD_TOOLS) "\n\nTOOLS (BUILD MODE): you may only read the project (Read, Glob, Grep), and only when " +
+            "you need to see a file. Don't download, install, build, test or run anything — Arin builds the APK and tests it on " +
+            "an emulator itself. Write your whole answer as the files, in the exact format the instructions above ask for. " +
+            "Files you don't write in your answer are lost." else ""
+        f("${s.dir}/system.txt").writeText("IDENTITY: you are $who, running inside the Arin app.\n\n" + system.take(120_000) + toolNote + (if (tools == BUILD_TOOLS) "" else "\n\nTOOLS: besides Arin's own tools, you can call the tools " +
             "provided here (Bash, Read, Edit, Write, Glob, Grep, web fetch/search and Arin's tools) when the task needs them. " +
             (if (s.kind.startsWith("helper")) "Work in /root/.arin/helper-work. " else "Work in /root/files. ") + "Run git only inside a repository (check with git rev-parse first); if a git, search or other command fails, don't run " +
-            "it again the same way — find another way. Answer the person's actual message directly; for a greeting, just greet back.")
-        val (mcp, servers, gh) = runCatching { extras?.invoke() }.getOrNull() ?: Triple("", emptyList(), "")
+            "it again the same way — find another way. Answer the person's actual message directly; for a greeting, just greet back."))
+        // Build mode gets no MCP servers either (Arin's tools can run commands): only the read-only tools above.
+        val (mcp, servers, gh) = (if (tools == BUILD_TOOLS) null else runCatching { extras?.invoke() }.getOrNull()) ?: Triple("", emptyList(), "")
         val mcpFlag = if (mcp.isNotBlank()) { f("$BASE/mcp.json").writeText(mcp); "--mcp-config $BASE/mcp.json " } else ""
         val allowed = (tools.split(',') + servers.map { "mcp__$it" }).filter { it.isNotBlank() }.joinToString(" ")
         val ghEnv = if (gh.isNotBlank()) "export GH_TOKEN='${gh.replace("'", "")}' GITHUB_TOKEN='${gh.replace("'", "")}'; " else ""

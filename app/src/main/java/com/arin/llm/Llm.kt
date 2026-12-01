@@ -73,16 +73,18 @@ object Llm {
                 // through the Claude Code harness for its tools and caching. If the harness can't start, the API is
                 // used directly exactly as before.
                 val app = com.arin.ArinApp.instance
-                // Build mode needs the code written back as files. Through the harness a Custom model wanders off with
-                // Bash (downloading SDKs, emulator images) for many minutes and returns no files, so builds go direct.
+                // Build mode needs the code written back as files. With Bash a Custom model wandered off (downloading SDKs,
+                // emulator images) for many minutes and returned no files, so builds get read-only tools: it can look at the
+                // project, but must answer with the files.
                 val building = conv.contains("|build:") || conv.startsWith("build:")
                 // The phone's own offline model is always used directly (the harness would only slow it down).
-                if (boss || building || !com.arin.claudecode.Harness.customOn(app) || !com.arin.terminal.Linux.installed(app) || LocalModel.isLocal(ep.baseUrl)) direct
+                if (boss || !com.arin.claudecode.Harness.customOn(app) || !com.arin.terminal.Linux.installed(app) || LocalModel.isLocal(ep.baseUrl)) direct
                 else kotlinx.coroutines.flow.flow {
                     var started = false
                     try {
                         com.arin.claudecode.Harness.stream(model, system, turns, purpose = purpose,
-                            custom = com.arin.claudecode.Harness.Custom(ep.baseUrl, key, ep.format == ApiFormat.Anthropic))
+                            custom = com.arin.claudecode.Harness.Custom(ep.baseUrl, key, ep.format == ApiFormat.Anthropic),
+                            tools = if (building) com.arin.claudecode.Harness.BUILD_TOOLS else com.arin.claudecode.Harness.TOOLS)
                             .collect { started = true; emit(it) }
                     } catch (e: Exception) {
                         if (started || e is kotlinx.coroutines.CancellationException) throw e
