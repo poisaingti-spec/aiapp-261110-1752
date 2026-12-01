@@ -295,6 +295,23 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /**
+     * ARIN-PROTECTED: full-power-low-credit — the owner's one-tap setup for the LEAST credit with NO loss of the model's
+     * intelligence. It turns on only the lossless savers (caching, send-a-repeated-file-once, run through the harness so
+     * each step sends just the new turns) and turns OFF everything that would weaken the model: Think less stays off (full
+     * reasoning), and the Credit saver modes (offline filter, easy-questions-to-a-smaller-model, worker mode) are off, so
+     * the model you chose does all the work at full strength. Only the owner changes this.
+     */
+    fun fullPowerLowCredit() {
+        val app = getApplication<Application>()
+        saveCredits = true; settings.saveCredits = true              // lossless: cache + send repeats once
+        thinkLess = false; settings.thinkLess = false; Llm.thinkLess = false  // full reasoning
+        com.arin.selffix.CreditSaver.setMode(app, 0)                 // no offline/haiku/worker downgrade
+        runCatching { com.arin.claudecode.Harness.setCustomOn(app, true) } // harness = send only new turns each step
+        notice = "Full power, low credit is on: your model works at full strength, and only wasted tokens are cut " +
+            "(caching, repeated files sent once, and only new messages sent each step)."
+    }
+
+    /**
      * Lossless: if the same large text block (>= 600 chars) shows up in more than one turn, keep it only in
      * its LAST occurrence and replace the earlier identical copies with a short marker. The model keeps the
      * full latest copy plus the note that an identical one appeared earlier, so no real context is lost.

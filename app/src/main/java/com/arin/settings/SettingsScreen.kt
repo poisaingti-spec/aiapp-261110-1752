@@ -129,6 +129,17 @@ fun SettingsScreen(vm: ChatViewModel, onBack: () -> Unit, openClaudeCode: Boolea
             }
 
             Section("Credits") {
+                OutlinedButton(onClick = { vm.fullPowerLowCredit() }, modifier = Modifier.fillMaxWidth()) {
+                    Text("⚡ Full power, low credit (one tap)")
+                }
+                Text(
+                    "Sets up the cheapest way to run WITHOUT making the model any less smart: turns on caching and " +
+                        "sends repeated files only once, keeps full reasoning (Think less off), and turns off the Credit " +
+                        "saver helpers that hand work to smaller/offline models. Your chosen model does everything, at full strength.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(bottom = 8.dp),
+                )
                 Toggle(
                     "Save credits",
                     "Keeps the WHOLE chat in the model's memory, but bills the repeated part at a fraction by caching it, " +
