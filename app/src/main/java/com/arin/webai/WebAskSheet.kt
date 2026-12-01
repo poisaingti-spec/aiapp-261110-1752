@@ -57,6 +57,7 @@ fun WebAskSheet(p: WebAsk.Pending) {
             download = { w, url, ua, disp, mime, cookies -> scope.launch { download(ctx, w, url, ua, disp, mime, cookies) } },
             openWindow = { pw -> destroyLater(pw) },
             closeWindow = { },
+            gone = { w -> if (web === w) { web = null; WebAsk.answer(p.chat, null) } },
         )
     }
 

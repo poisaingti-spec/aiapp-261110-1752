@@ -81,6 +81,8 @@ private fun HiddenPage(pg: WebAskPages.Page) {
             },
             openWindow = { pw -> destroyLater(pw) },
             closeWindow = { },
+            // The hidden page crashed or was ended for memory: dropped; the next request opens a fresh one.
+            gone = { w -> if (pg.web === w) { pg.web = null; WebAskPages.pages.remove(pg.site.id) } },
         )
     }
     AndroidView(

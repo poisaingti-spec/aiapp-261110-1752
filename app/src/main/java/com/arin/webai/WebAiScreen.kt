@@ -196,6 +196,7 @@ internal fun SitePage(site: WebAiSite, onClose: () -> Unit) {
     var desktop by remember { mutableStateOf(WebAiStore.desktop(ctx, site)) }
     var popup by remember { mutableStateOf<WebView?>(null) }
     var popupTitle by remember { mutableStateOf("") }
+    var pageKey by remember { androidx.compose.runtime.mutableIntStateOf(0) }
     var found by remember { mutableStateOf<List<PageJs.Found>?>(null) }
     fun toast(s: String) = Toast.makeText(ctx, s, Toast.LENGTH_LONG).show()
     fun closePopup() { popup?.let { destroyLater(it) }; popup = null; popupTitle = "" }
@@ -228,6 +229,8 @@ internal fun SitePage(site: WebAiSite, onClose: () -> Unit) {
             },
             closeWindow = { closePopup() },
             imageLongPress = { saveImage = it },
+            // The site's page crashed (or Android ended it for memory): open it again — Arin itself carries on.
+            gone = { w -> if (w === popup) { popup = null; popupTitle = "" } else { web = null; pageKey++; toast("${site.name} stopped (its page ran out of memory) — reopened it.") } },
         )
     }
 
@@ -347,16 +350,18 @@ internal fun SitePage(site: WebAiSite, onClose: () -> Unit) {
         }
     }) { pad ->
         androidx.compose.foundation.layout.Box(Modifier.padding(pad).fillMaxSize().imePadding()) {
-            AndroidView(
-                modifier = Modifier.fillMaxSize(),
-                factory = { c ->
-                    WebView(c).apply {
-                        setUpSite(this, site, desktop, hooks)
-                        loadUrl(site.url)
-                        web = this
-                    }
-                },
-            )
+            androidx.compose.runtime.key(pageKey) {
+                AndroidView(
+                    modifier = Modifier.fillMaxSize(),
+                    factory = { c ->
+                        WebView(c).apply {
+                            setUpSite(this, site, desktop, hooks)
+                            loadUrl(site.url)
+                            web = this
+                        }
+                    },
+                )
+            }
             // A window the site opened (sign-in pop-up, "open in new window"): shown here inside Arin, not in Chrome.
             popup?.let { pw ->
                 Column(Modifier.fillMaxSize()) {
@@ -454,6 +459,8 @@ internal class SiteHooks(
     val openWindow: (WebView) -> Unit,
     val closeWindow: () -> Unit,
     val imageLongPress: (String) -> Unit = {},
+    /** The page's own process crashed or was ended to free memory: this WebView is dead and must be replaced. */
+    val gone: (WebView) -> Unit = {},
 )
 
 /**
@@ -561,6 +568,13 @@ internal fun setUpSite(w: WebView, site: WebAiSite, desktop: Boolean, hooks: Sit
             Toast.makeText(c, "Blocked ${error.url.substringAfter("://").substringBefore('/')}: its security certificate isn't valid.", Toast.LENGTH_LONG).show()
         }
         override fun onPageFinished(view: WebView, url: String) { cookies.flush(); view.evaluateJavascript(PageJs.DOWNLOAD_HOOK, null) }
+        // The site's page process crashed or was ended for memory. Unhandled, Android's WebView then closes ALL of Arin;
+        // handled, only this page is lost: it's freed and the screen showing it opens a new one.
+        override fun onRenderProcessGone(view: WebView, detail: android.webkit.RenderProcessGoneDetail): Boolean {
+            destroyLater(view)
+            hooks.gone(view)
+            return true
+        }
     }
     w.webChromeClient = object : WebChromeClient() {
         override fun onProgressChanged(view: WebView, newProgress: Int) { hooks.progress(newProgress) }
