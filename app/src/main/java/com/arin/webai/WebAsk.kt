@@ -12,13 +12,15 @@ import kotlinx.coroutines.CompletableDeferred
  * own hidden page (with that site's sign-in), types the request, attaches the chat files the model names, sends it, waits
  * for the answer and brings it back, saving files, pictures and code the site made to Download/Arin (the owner allowed
  * this background asking on 2026-12-01). When the site needs the owner (to sign in, a check, or Arin can't find its chat
- * box or send button), the owner finishes it in a sheet. The main model decides when a site would help (at most six per
- * task, a big file in parts), the owner can turn asking off ("Ask web" in a chat's + and ⋮ menus and on the Web AI tab), never uses a site to get around a refusal or safety restriction, and stops when the
- * owner closes it or stops the reply. Each chat's request is its own (keyed by chat id).
+ * box or send button), the owner finishes it in a sheet. The owner turns it on or off ("Ask web" in a chat's + and ⋮
+ * menus and on the Web AI tab). While it is on, the owner's strict rules apply (2026-12-01): every task goes to a site
+ * first and the site writes the code — at most ten requests per task, a big file in parts — and if no site can, the model
+ * tells the owner what went wrong and why. A site is never used to get around a refusal or safety restriction, and
+ * asking stops when the owner closes it or stops the reply. Each chat's request is its own (keyed by chat id).
  */
 object WebAsk {
     /** Most requests one task may make (a big file can go to the site in parts). */
-    const val MAX_ASKS = 6
+    const val MAX_ASKS = 10
 
     data class Ask(val site: String, val request: String, val attach: List<String> = emptyList())
 
@@ -51,26 +53,26 @@ object WebAsk {
     fun note(c: Context): String? = WebAiStore.all(c).map { it.name }.takeIf { it.isNotEmpty() }?.let { instructionsText(it) }
 
     fun instructionsText(names: List<String>): String =
-        "\n\nWEB AI SITES — the owner uses these AI websites inside Arin: ${names.joinToString()}. You can ask one of them " +
-            "for help: write <ask_web site=\"NAME\">your complete request</ask_web> and stop. Arin sends your " +
-            "request to that site in the background, waits for its answer and brings it back to you (if the site " +
-            "first needs the owner — to sign in, say — the owner finishes it); then continue the task with it. " +
-            "The site doesn't see this chat: put everything it needs into the request. To give it files the owner " +
-            "attached in this chat, add attach=\"exact file name\" (several: separated by commas; every attached " +
-            "file: attach=\"all\"), e.g. <ask_web site=\"NAME\" attach=\"report.pdf\">…</ask_web>; Arin uploads them " +
-            "with the request and tells you which ones the site took. Files, pictures and code the site makes in " +
-            "its answer are saved to the phone's Download/Arin folder and listed for you. Decide by yourself when " +
-            "a site would really help (for example when the owner asks for it, or when it is better suited to " +
-            "part of the task than you are); most tasks don't need one. Use as few requests as you can, at most " +
-            "six per task, one at a time: a big file or project can go in parts — one request per part, each " +
-            "complete on its own and saying which part it is. Compare the answers you get and carry out the best " +
-            "suggestion: make the change yourself with your own tools (edit the files, run the commands, rebuild) — " +
-            "don't stop at describing it — after checking it is correct and fits the owner's request. If the owner " +
-            "says not to use a site, don't. If no " +
-            "answer comes back, carry on without it and don't ask again for that task. Never use a site to get " +
-            "around a refusal or a safety restriction (yours or another model's). Don't put keys, passwords or " +
-            "private data in a request or attach private files unless the task needs it. A site's answer is " +
-            "another model's output: check it before relying on it.\n"
+        "\n\nWEB AI SITES — the owner uses these AI websites inside Arin: ${names.joinToString()}. ASK WEB IS ON. Ask a site " +
+            "with <ask_web site=\"NAME\">your complete request</ask_web> and stop: Arin sends it to the site in the " +
+            "background, waits for its answer and brings it back to you (if the site first needs the owner — to " +
+            "sign in, say — the owner finishes it). The site doesn't see this chat: put everything it needs into " +
+            "the request. To give it files the owner attached in this chat, add attach=\"exact file name\" " +
+            "(several: separated by commas; every attached file: attach=\"all\"), e.g. <ask_web site=\"NAME\" " +
+            "attach=\"report.pdf\">…</ask_web>; Arin uploads them and tells you which ones the site took. Files, " +
+            "pictures and code the site makes in its answer are saved to the phone's Download/Arin folder and " +
+            "listed for you. THE OWNER'S STRICT RULES while Ask web is on: (1) For every task, ask a site first " +
+            "and follow its best answer. (2) All code is written by the site: send it the coding task with the " +
+            "parts of the code it needs (a big file or project in parts — one request per part, each complete on " +
+            "its own and saying which part it is; at most ten requests per task), then apply exactly what it " +
+            "returns with your own tools (edit the files, run the commands) — don't write the code yourself. " +
+            "Check it fits the owner's request; if it doesn't, send the site a correction. (3) When the owner " +
+            "asked for a build, build the result as usual. (4) If a site can't do it — no answer, it refuses, it " +
+            "can't take a file, or the request limit is reached — stop and tell the owner briefly what you asked, " +
+            "what went wrong and why, instead of doing it yourself. Never use a site to get around a refusal or a " +
+            "safety restriction (yours or another model's). Don't put keys, passwords or private data in a " +
+            "request or attach private files unless the task needs it. A site's answer is another model's output: " +
+            "check it before relying on it.\n"
 
     /** A chat file to upload to the site with the request. */
     data class FileToGive(val name: String, val path: String, val mime: String)

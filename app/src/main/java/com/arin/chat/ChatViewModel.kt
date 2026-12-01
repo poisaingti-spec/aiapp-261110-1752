@@ -75,6 +75,8 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
     inner class Run(val chat: String, val chatTitle: String, val base: List<Message>) {
         /** How often this reply asked a Web AI site (web-ask: at most WebAsk.MAX_ASKS). */
         var webAsks = 0
+        /** How often this reply was sent back for skipping the Web AI site (Ask web on; at most twice). */
+        var webNudges = 0
         /** This task's own retry limits (never shared with another chat's run). */
         val retries = com.arin.terminal.RetryGuard()
         var liveText by mutableStateOf("")
@@ -3767,6 +3769,10 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                     // the terminal is switched off: the person is asked once, and Arin's Linux is set up if it's missing.
                     val action = if (underLimit) Prompt.agentAction(full) else null
                     val cmd = if (underLimit && action == null) Prompt.command(full) else null
+                    // Ask web ON (owner's strict rule): code is written by the Web AI site, so a write or edit before any
+                    // site has answered is sent back, not done.
+                    val codeGate = if (action is Prompt.AgentAction.Write || action is Prompt.AgentAction.Edit) webAskGate(run, true, offline) else null
+                    if (codeGate != null) { turns += Turn(false, full); turns += Turn(true, codeGate); run.liveText = ""; continue }
                     if (action != null || cmd != null) {
                         run.liveText = ""
                         val label = when (action) {
@@ -4203,6 +4209,9 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                             run.liveText = ""
                             continue
                         }
+                        // Ask web ON (owner's strict rule): a final answer before any site was asked goes back once.
+                        val webGate = webAskGate(run, false, offline)
+                        if (webGate != null) { turns += Turn(false, full); turns += Turn(true, webGate); run.liveText = ""; continue }
                         answer = full
                         break
                     }
@@ -5159,6 +5168,22 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
      */
     private suspend fun <T> outOfLine(block: suspend () -> T): Result<T> =
         try { Result.success(block()) } catch (e: CancellationException) { throw e } catch (e: Throwable) { Result.failure(e) }
+
+    /**
+     * Ask web ON — the owner's strict rule: every task goes to a Web AI site, and the site writes the code. Before a site
+     * has answered in this reply, a code write/edit or a final answer is sent back to the model with this note (twice at
+     * most, so a model that can't comply ends up telling the owner why). Null: let it through.
+     */
+    private fun webAskGate(run: Run, codeWrite: Boolean, offline: Boolean): String? {
+        if (!askWeb || offline || run.webAsks > 0 || run.webNudges >= 2) return null
+        if (com.arin.webai.WebAiStore.all(getApplication()).isEmpty()) return null
+        run.webNudges++
+        return if (codeWrite)
+            "[Not written. Ask web is ON — the owner's strict rule: all code is written by a Web AI site. Send it the coding task " +
+                "with the code it needs, using <ask_web>, then apply exactly what it returns. If no site can do it, tell the owner why.]"
+        else "[Ask web is ON — the owner's strict rule: ask a Web AI site with <ask_web> first and follow its best answer. If no site " +
+            "can answer, tell the owner briefly what you asked and why it failed.]"
+    }
 
     /** The start of a web-ask request, with the site it's for. */
     private val webTagStart = Regex("""<ask_web\b[^>]*?site\s*=\s*"([^"]*)"[^>]*>""")
