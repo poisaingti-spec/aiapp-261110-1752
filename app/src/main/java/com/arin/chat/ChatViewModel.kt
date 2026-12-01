@@ -73,7 +73,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
      * has its own, so several chats can think, code and run commands at the same time; switching chats doesn't stop them.
      */
     inner class Run(val chat: String, val chatTitle: String, val base: List<Message>) {
-        /** How often this reply asked a Web AI site (web-ask: at most twice). */
+        /** How often this reply asked a Web AI site (web-ask: at most WebAsk.MAX_ASKS). */
         var webAsks = 0
         /** This task's own retry limits (never shared with another chat's run). */
         val retries = com.arin.terminal.RetryGuard()
@@ -232,6 +232,8 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
     var showThinking by mutableStateOf(settings.showThinking)
         private set
     var webSearch by mutableStateOf(settings.webSearch)
+    /** web-ask on (the main model may ask the owner's Web AI sites) or off (Arin works alone with its own models). */
+    var askWeb by mutableStateOf(settings.askWeb)
         private set
     var memoryOn by mutableStateOf(settings.memoryOn)
         private set
@@ -3466,7 +3468,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                     if (useTerminal) system += com.arin.terminal.Linux.TOOLS_NOTE // ARIN-PROTECTED: apk-toolkit in every tab
                 }
                 // web-ask: the owner's Web AI sites, which the main model may ask (the owner sends and brings answers back).
-                if (!offline) com.arin.webai.WebAsk.note(app)?.let { system += it }
+                if (!offline && askWeb) com.arin.webai.WebAsk.note(app)?.let { system += it }
                 var recalls = 0
                 var claudeAsks = 0
                 // A model that writes broken tool calls: retried with plain tags, then the AI helper does that step.
@@ -3864,7 +3866,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                     }
                     // web-ask: the main model asked one of the owner's Web AI sites. Arin asks it in the background (with the
                     // chat files the model named) and the reply waits for the answer; the owner steps in only if the site needs them.
-                    val webAsk = if (run.webAsks < 2) com.arin.webai.WebAsk.parse(full) else null
+                    val webAsk = if (askWeb && run.webAsks < com.arin.webai.WebAsk.MAX_ASKS) com.arin.webai.WebAsk.parse(full) else null
                     if (webAsk != null) {
                         run.webAsks++
                         turns += Turn(false, full)
@@ -5121,6 +5123,11 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
     fun toggleThinking(show: Boolean) {
         showThinking = show
         settings.showThinking = show
+    }
+
+    fun toggleAskWeb(on: Boolean) {
+        askWeb = on
+        settings.askWeb = on
     }
 
     fun toggleWebSearch(on: Boolean) {

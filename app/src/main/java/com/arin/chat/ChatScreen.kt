@@ -772,6 +772,11 @@ private fun Composer(
                             text = { Text((if (vm.deepResearch) "✓ " else "") + "Deep research") },
                             onClick = { vm.toggleDeepResearch(!vm.deepResearch); attachMenu = false },
                         )
+                        // Off: Arin works alone with its own models and never asks the Web AI sites.
+                        DropdownMenuItem(
+                            text = { Text((if (vm.askWeb) "✓ " else "") + "Ask web (your Web AI sites)") },
+                            onClick = { vm.toggleAskWeb(!vm.askWeb); attachMenu = false },
+                        )
                     }
                 }
                 TextField(

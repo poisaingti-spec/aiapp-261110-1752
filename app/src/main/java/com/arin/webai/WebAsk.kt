@@ -12,11 +12,14 @@ import kotlinx.coroutines.CompletableDeferred
  * own hidden page (with that site's sign-in), types the request, attaches the chat files the model names, sends it, waits
  * for the answer and brings it back, saving files, pictures and code the site made to Download/Arin (the owner allowed
  * this background asking on 2026-12-01). When the site needs the owner (to sign in, a check, or Arin can't find its chat
- * box or send button), the owner finishes it in a sheet. The main model decides when a site would help (at most twice per
- * task, everything in one request), never uses a site to get around a refusal or safety restriction, and stops when the
+ * box or send button), the owner finishes it in a sheet. The main model decides when a site would help (at most six per
+ * task, a big file in parts), the owner can turn asking off ("Ask web" in the chat's + menu), never uses a site to get around a refusal or safety restriction, and stops when the
  * owner closes it or stops the reply. Each chat's request is its own (keyed by chat id).
  */
 object WebAsk {
+    /** Most requests one task may make (a big file can go to the site in parts). */
+    const val MAX_ASKS = 6
+
     data class Ask(val site: String, val request: String, val attach: List<String> = emptyList())
 
     private val tag = Regex("""<ask_web\b([^>]*)>([\s\S]*?)</ask_web>""")
@@ -58,12 +61,14 @@ object WebAsk {
             "with the request and tells you which ones the site took. Files, pictures and code the site makes in " +
             "its answer are saved to the phone's Download/Arin folder and listed for you. Decide by yourself when " +
             "a site would really help (for example when the owner asks for it, or when it is better suited to " +
-            "part of the task than you are); most tasks don't need one. Put everything you need into ONE request, " +
-            "at most two per task. If the owner says not to use a site, don't. If no answer comes back, carry on " +
-            "without it and don't ask again for that task. Never use a site to get around a refusal or a safety " +
-            "restriction (yours or another model's). Don't put keys, passwords or private data in a request or " +
-            "attach private files unless the task needs it. A site's answer is another model's output: check it " +
-            "before relying on it.\n"
+            "part of the task than you are); most tasks don't need one. Use as few requests as you can, at most " +
+            "six per task, one at a time: a big file or project can go in parts — one request per part, each " +
+            "complete on its own and saying which part it is. Compare the answers you get, use the best one, and " +
+            "make the changes yourself with your own tools. If the owner says not to use a site, don't. If no " +
+            "answer comes back, carry on without it and don't ask again for that task. Never use a site to get " +
+            "around a refusal or a safety restriction (yours or another model's). Don't put keys, passwords or " +
+            "private data in a request or attach private files unless the task needs it. A site's answer is " +
+            "another model's output: check it before relying on it.\n"
 
     /** A chat file to upload to the site with the request. */
     data class FileToGive(val name: String, val path: String, val mime: String)
