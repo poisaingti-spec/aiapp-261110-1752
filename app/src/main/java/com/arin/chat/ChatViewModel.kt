@@ -3578,6 +3578,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                                 val t0 = System.currentTimeMillis()
                                 var firstAt = 0L
                                 var lastUi = 0L
+                                var webWarmed = false
                                 val sentChars = system.length + sent.sumOf { it.text.length }
                                 val waitJob = launch {
                                     while (firstAt == 0L) {
@@ -3603,6 +3604,18 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                                                 text.append(d.text)
                                                 // Speed: act on a finished tool step at once, without waiting for the rest of the reply.
                                                 if (d.text.contains('>') && com.arin.selffix.TeamWork.stepComplete(text.toString())) throw StepReady()
+                                                // web-ask, fast: open the site's hidden page the moment the request starts, and
+                                                // send it the moment it's complete (no waiting for the rest of the reply).
+                                                if (askWeb && d.text.contains('>')) {
+                                                    val sofar = text.toString()
+                                                    if (!webWarmed) webTagStart.find(sofar)?.let { mm ->
+                                                        webWarmed = true
+                                                        viewModelScope.launch(Dispatchers.Main) {
+                                                            com.arin.webai.WebAsk.site(getApplication<Application>(), mm.groupValues[1])?.let { com.arin.webai.WebAskPages.warm(it) }
+                                                        }
+                                                    }
+                                                    if (sofar.contains("</ask_web>")) throw StepReady()
+                                                }
                                                 if (redraw) {
                                                     lastUi = nowMs
                                                     val now = text.toString()
@@ -5126,6 +5139,9 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         showThinking = show
         settings.showThinking = show
     }
+
+    /** The start of a web-ask request, with the site it's for. */
+    private val webTagStart = Regex("""<ask_web\b[^>]*?site\s*=\s*"([^"]*)"[^>]*>""")
 
     fun toggleAskWeb(on: Boolean) {
         askWeb = on
