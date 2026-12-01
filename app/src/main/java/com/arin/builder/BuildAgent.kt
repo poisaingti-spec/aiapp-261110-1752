@@ -1532,7 +1532,21 @@ class BuildAgent(
      */
     private inner class HarnessWorkspace {
         inner class Ws(val dir: java.io.File, val shown: String, val before: Map<String, Int>, val skip: Set<String>, val phone: String) {
-            val note get() = "\n\nYOUR PROJECT FOLDER (you have a terminal): $shown — it holds the app's current files. Work there like a " +
+            // ARIN-PROTECTED: ask-where-before-building — owner's strict rule: nothing is built until the owner has chosen where
+            // (GitHub, this phone or a codespace). Before that the model only writes and checks the code; afterwards it builds
+            // only in the place the owner chose.
+            private val where get() = when {
+                req.stopAfterWriting || (req.target.isBlank() && !localOnly) -> "\n\nWHERE TO BUILD — STRICT RULE: the owner hasn't chosen where to " +
+                    "build yet, and Arin asks them once the code is written. So DON'T build or compile now: no arin-build, no gradle, no " +
+                    "GitHub Actions, no pushing, no installing on the phone. Read, research, download what you need to check APIs, and " +
+                    "write the complete code in the folder; Arin asks the owner where to build next."
+                req.target == "phone" || localOnly -> "\n\nWHERE TO BUILD: the owner chose THIS PHONE — compile here with arin-build only; " +
+                    "don't build on GitHub."
+                else -> "\n\nWHERE TO BUILD: the owner chose ${if (req.target == "codespace") "a GitHub codespace" else "GitHub"} — Arin " +
+                    "builds it there, tests it on GitHub's emulator and sends you any errors to fix. Don't compile on this phone and " +
+                    "don't push or start GitHub Actions yourself — write and fix the code."
+            }
+            val note get() = where + "\n\nYOUR PROJECT FOLDER (you have a terminal): $shown — it holds the app's current files. Work there like a " +
                 "developer: read the files, write or edit them, and compile with `arin-build $shown` (it prints ARIN_APK=<path> " +
                 "when the APK builds, or the errors). Fix every error and compile again until it builds. Java/JDK, the Android SDK " +
                 "and Gradle are in this Linux, and you have the internet: download and install anything the build needs — JDK " +
@@ -1542,7 +1556,9 @@ class BuildAgent(
                 "on GitHub's emulator itself. GitHub: GH_TOKEN is set, so git and the gh CLI (install it if missing) can reach the " +
                 "person's GitHub — use it to look things up, or to build there with Actions and read the build log when the phone " +
                 "can't compile. Every file you change in this folder is collected automatically; you may also write " +
-                "files in your answer in the === FILE: === format. Finish with a short summary of what you did." + phone
+                "files in your answer in the === FILE: === format. Finish with a short summary of what you did." +
+                " (The WHERE TO BUILD rule above overrides anything here about compiling or building.)" +
+                (if (req.target == "phone" || (localOnly && !req.stopAfterWriting)) phone else "")
             fun collect(answer: String): String {
                 if (!dir.exists()) return ""
                 val out = StringBuilder()

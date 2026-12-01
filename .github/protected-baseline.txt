@@ -232,3 +232,4 @@ app/ReplyService.kt|safe-service-stop|08a2e64b9780
 webai/WebAiScreen.kt|web-ai|d6faa514d64b
 webai/WebAsk.kt|web-ask|f92a31ee2bb0
 webai/WebAskSheet.kt|web-ask|002d900ab22d
+builder/BuildAgent.kt|ask-where-before-building|ddb9e8e3a0a6
