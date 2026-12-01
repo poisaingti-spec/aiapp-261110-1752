@@ -3997,7 +3997,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                                     reviewsDone < (run.plan?.budget?.reviews ?: 0)) {
                                     reviewsDone++
                                     run.status = "${com.arin.selffix.ClaudeHelper.helper(app).name} is reviewing the worker's result"
-                                    runCatching { com.arin.selffix.ClaudeHelper.ask(app, com.arin.selffix.Orchestrator.reviewQuestion(workerTask, result, mapNote),
+                                    outOfLine { com.arin.selffix.ClaudeHelper.ask(app, com.arin.selffix.Orchestrator.reviewQuestion(workerTask, result, mapNote),
                                         source = "chat", ownerTexts = ownerWords) { run.status = it } }.getOrDefault("")
                                 } else ""
                                 if (review.isNotBlank() && com.arin.selffix.Orchestrator.reviewFoundIssues(review)) workerAccepted = false
@@ -4055,7 +4055,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                                 media != null -> {
                                     val (video, q) = media
                                     run.status = if (video) "Finding videos of “$q”" else "Finding pictures of “$q”"
-                                    val found = runCatching {
+                                    val found = outOfLine {
                                         if (video) com.arin.media.MediaSearch.videos(q) else com.arin.media.MediaSearch.images(q)
                                     }.getOrDefault(emptyList())
                                     foundMedia += found.filter { f -> foundMedia.none { it.url == f.url } }
@@ -4066,7 +4066,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                                 }
                                 page != null -> {
                                     run.status = "Reading " + page.removePrefix("https://").removePrefix("http://").take(60)
-                                    val pageText = runCatching { com.arin.builder.WebTools.fetch(page) }.getOrElse { "Couldn't open it: ${it.message}" }.take(24_000)
+                                    val pageText = outOfLine { com.arin.builder.WebTools.fetch(page) }.getOrElse { "Couldn't open it: ${it.message}" }.take(24_000)
                                     // ARIN-PROTECTED: team-work in every tab — the worker reads the page; the boss gets a short summary.
                                     if (team && !pageText.startsWith("Couldn't open")) "Content of $page:\n\n" +
                                         com.arin.selffix.TeamWork.digest(app, "the page $page", pageText, bossName, scrubAbout = false) { w, st -> run.who = w; run.status = st }
@@ -5151,6 +5151,14 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         showThinking = show
         settings.showThinking = show
     }
+
+    /**
+     * runCatching for a suspend call, done in its own function: inline runCatching puts a try/catch around the suspension
+     * point, and inside the reply's huge state machine every such spot got its own copy of the exception paths (see
+     * reply's work()). A stop (cancellation) is passed on, not swallowed.
+     */
+    private suspend fun <T> outOfLine(block: suspend () -> T): Result<T> =
+        try { Result.success(block()) } catch (e: CancellationException) { throw e } catch (e: Throwable) { Result.failure(e) }
 
     /** The start of a web-ask request, with the site it's for. */
     private val webTagStart = Regex("""<ask_web\b[^>]*?site\s*=\s*"([^"]*)"[^>]*>""")

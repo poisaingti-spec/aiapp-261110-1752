@@ -68,6 +68,7 @@ class WebAiPageTest {
     @Test fun backgroundAskTypesAndSendsWithTheSitesButton() = runBlocking(Dispatchers.Main) {
         val w = page("""<html><body><form onsubmit="window.sent=document.getElementById('t').value;return false">
             <textarea id="t" style="width:300px;height:80px"></textarea><button aria-label="Send message">→</button></form></body></html>""")
+        PageJs.eval(w, "document.getElementById('t').focus();'ok'")
         assertEquals("ok", PageJs.insertText(w, "What is 2+2?"))
         assertEquals("ok", PageJs.send(w, "button"))
         assertEquals("What is 2+2?", PageJs.eval(w, "String(window.sent)"))
