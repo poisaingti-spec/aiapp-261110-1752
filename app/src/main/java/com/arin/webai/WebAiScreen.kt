@@ -201,6 +201,11 @@ internal fun SitePage(site: WebAiSite, onClose: () -> Unit) {
     var canGoForward by remember { mutableStateOf(false) }
     var menuOpen by remember { mutableStateOf(false) }
     var found by remember { mutableStateOf<List<PageJs.Found>?>(null) }
+    // Owner's switches for Arin's two extras. Off = a plain browser tab: nothing of Arin's is added to the page.
+    val toolPrefs = remember { ctx.getSharedPreferences("webai_tools", Context.MODE_PRIVATE) }
+    var attachOn by remember { mutableStateOf(toolPrefs.getBoolean("attach", true)) }
+    var downloadOn by remember { mutableStateOf(toolPrefs.getBoolean("download", true)) }
+    var startUrl by remember { mutableStateOf(site.url) }
     fun toast(s: String) = Toast.makeText(ctx, s, Toast.LENGTH_LONG).show()
     fun go(raw: String) {
         val u = WebAiText.normalizeUrl(raw) ?: "https://www.google.com/search?q=" + Uri.encode(raw.trim())
@@ -364,9 +369,9 @@ internal fun SitePage(site: WebAiSite, onClose: () -> Unit) {
                         keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(imeAction = androidx.compose.ui.text.input.ImeAction.Go),
                         keyboardActions = androidx.compose.foundation.text.KeyboardActions(onGo = { go(address.text) }),
                     )
-                    IconButton(onClick = { attachPicker.launch(arrayOf("*/*")) }) { Text("📎") }
+                    if (attachOn) IconButton(onClick = { attachPicker.launch(arrayOf("*/*")) }) { Text("📎") }
                     // Saves what the chat has put on the page: files, pictures and code blocks (pick from a list).
-                    IconButton(onClick = { web?.let { w -> scope.launch {
+                    if (downloadOn) IconButton(onClick = { web?.let { w -> scope.launch {
                         val list = PageJs.findDownloads(w)
                         if (list.isEmpty()) toast("Nothing to download on this page yet.") else found = list
                     } } }) { Text("⬇") }
@@ -378,6 +383,18 @@ internal fun SitePage(site: WebAiSite, onClose: () -> Unit) {
                                 onClick = {
                                     menuOpen = false; desktop = !desktop; WebAiStore.setDesktop(ctx, site, desktop)
                                     web?.let { applyView(it, desktop); it.reload() }
+                                },
+                            )
+                            DropdownMenuItem(
+                                text = { Text(if (attachOn) "Attach file button: ON" else "Attach file button: OFF") },
+                                onClick = { menuOpen = false; attachOn = !attachOn; toolPrefs.edit().putBoolean("attach", attachOn).apply() },
+                            )
+                            // Download tools also add a small script to every page, so changing it reopens this page without it.
+                            DropdownMenuItem(
+                                text = { Text(if (downloadOn) "Download button: ON" else "Download button: OFF (plain browser)") },
+                                onClick = {
+                                    menuOpen = false; downloadOn = !downloadOn; toolPrefs.edit().putBoolean("download", downloadOn).apply()
+                                    startUrl = web?.url ?: startUrl
                                 },
                             )
                         }
@@ -396,16 +413,19 @@ internal fun SitePage(site: WebAiSite, onClose: () -> Unit) {
         }
     }) { pad ->
         androidx.compose.foundation.layout.Box(Modifier.padding(pad).fillMaxSize().imePadding()) {
-            AndroidView(
-                modifier = Modifier.fillMaxSize(),
-                factory = { c ->
-                    WebView(c).apply {
-                        setUpSite(this, site, desktop, hooks)
-                        loadUrl(site.url)
-                        web = this
-                    }
-                },
-            )
+            androidx.compose.runtime.key(downloadOn) {
+                AndroidView(
+                    modifier = Modifier.fillMaxSize(),
+                    factory = { c ->
+                        WebView(c).apply {
+                            setUpSite(this, site, desktop, hooks, downloadTools = downloadOn)
+                            loadUrl(startUrl)
+                            web = this
+                        }
+                    },
+                    onRelease = { runCatching { it.stopLoading(); it.destroy() } },
+                )
+            }
             // A window the site opened (sign-in pop-up, "open in new window"): shown here inside Arin, not in Chrome.
             popup?.let { pw ->
                 Column(Modifier.fillMaxSize()) {
@@ -537,7 +557,7 @@ private fun applyView(w: WebView, desktop: Boolean) {
  * that try to open "in the browser" load here — and only non-web things (email, phone, app stores) go to their apps.
  */
 @SuppressLint("SetJavaScriptEnabled")
-internal fun setUpSite(w: WebView, site: WebAiSite, desktop: Boolean, hooks: SiteHooks, isPopup: Boolean = false) {
+internal fun setUpSite(w: WebView, site: WebAiSite, desktop: Boolean, hooks: SiteHooks, isPopup: Boolean = false, downloadTools: Boolean = true) {
     val c = w.context
     // Each site's own sign-in storage (on Android versions that support it); set before anything loads.
     val separate = runCatching {
@@ -602,7 +622,7 @@ internal fun setUpSite(w: WebView, site: WebAiSite, desktop: Boolean, hooks: Sit
             Toast.makeText(c, "Blocked ${error.url.substringAfter("://").substringBefore('/')}: its security certificate isn't valid.", Toast.LENGTH_LONG).show()
         }
         override fun onPageFinished(view: WebView, url: String) {
-            cookies.flush(); view.evaluateJavascript(PageJs.DOWNLOAD_HOOK, null); hooks.urlChanged(view, url)
+            cookies.flush(); if (downloadTools) view.evaluateJavascript(PageJs.DOWNLOAD_HOOK, null); hooks.urlChanged(view, url)
         }
     }
     w.webChromeClient = object : WebChromeClient() {
@@ -618,7 +638,7 @@ internal fun setUpSite(w: WebView, site: WebAiSite, desktop: Boolean, hooks: Sit
             // A window the page opens by itself (ads, trackers, hidden helpers) would cover the site: refused.
             if (!isUserGesture) return false
             val pw = WebView(view.context)
-            setUpSite(pw, site, desktop, hooks, isPopup = true)
+            setUpSite(pw, site, desktop, hooks, isPopup = true, downloadTools = downloadTools)
             (resultMsg.obj as? WebView.WebViewTransport)?.webView = pw
             resultMsg.sendToTarget()
             hooks.openWindow(pw)
@@ -628,12 +648,12 @@ internal fun setUpSite(w: WebView, site: WebAiSite, desktop: Boolean, hooks: Sit
     }
     w.setDownloadListener { url, ua, disposition, mimeType, _ -> hooks.download(w, url, ua, disposition, mimeType, cookies) }
     // Download links the site makes on the page stay saveable (also before the page has finished loading).
-    runCatching {
+    if (downloadTools) runCatching {
         if (androidx.webkit.WebViewFeature.isFeatureSupported(androidx.webkit.WebViewFeature.DOCUMENT_START_SCRIPT))
             androidx.webkit.WebViewCompat.addDocumentStartJavaScript(w, PageJs.DOWNLOAD_HOOK, setOf("*"))
     }
     // Long-press a picture on the page (one the AI made, say) to save it to the phone.
-    w.setOnLongClickListener {
+    if (downloadTools) w.setOnLongClickListener {
         val h = w.hitTestResult
         val url = h.extra
         if ((h.type == WebView.HitTestResult.IMAGE_TYPE || h.type == WebView.HitTestResult.SRC_IMAGE_ANCHOR_TYPE) && !url.isNullOrBlank()) {
