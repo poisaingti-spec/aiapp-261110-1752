@@ -2413,10 +2413,25 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
     var openBuild by mutableStateOf(false)
 
     /** Starts building an app from chat; returns a problem to show, or null when it started. */
+    /** A <build> that is really "rebuild the APK I decoded and edited" (there is a decoded project, and it says so). */
+    private fun isApkRebuildRequest(name: String, description: String): Boolean {
+        val app = getApplication<Application>()
+        if (!com.arin.terminal.Linux.installed(app) || com.arin.builder.ApkRebuild.projects(app).isEmpty()) return false
+        val t = "$name\n${description.take(4_000)}"
+        val rebuildWords = Regex("""(?i)\b(re-?build|re-?sign|re-?pack|decoded|apktool|apkeditor|smali|modified apk|patched apk|edited apk|verif\w* (re)?build)\b""")
+        return rebuildWords.containsMatchIn(t) && (reaActive() || isRebuildChat() || Regex("""(?i)\b(apk|smali|decoded)\b""").containsMatchIn(t))
+    }
+
     fun startBuild(name: String, description: String, target: BuildTarget = BuildTarget.CHAT, writeFirst: Boolean = false): String? {
         // ONE build per tab: while this chat's build runs, a new build request becomes a direction for that build
         // (it carries on and follows it) instead of starting a second one.
         oneBuildPerTab(description)?.let { return it }
+        // An edited APK (decoded for editing in REA / the Rebuild chat) is rebuilt and signed from its decoded folder.
+        // Handed to Build mode it became a "new app" with no app to write: the model replied in prose with no files.
+        if (isApkRebuildRequest(name, description)) {
+            rebuildAndInstall()
+            return "Rebuilding the edited APK from its decoded project and signing it (Rebuild & install) — not as a new app."
+        }
         val token = githubToken()
         val app = getApplication<Application>()
         val phoneReady = com.arin.terminal.Linux.androidBuildReady(app)

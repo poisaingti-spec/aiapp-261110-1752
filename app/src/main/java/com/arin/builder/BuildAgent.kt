@@ -814,8 +814,10 @@ class BuildAgent(
             if (files.isEmpty()) {
                 return BuildResult(
                     false,
-                    "The model didn't return any files, even after asking again, so there was nothing to build. " +
-                        "Below is the end of what it sent back. Try again, or pick another model.",
+                    "The model didn't return any app files, even after asking again, so there was nothing to build. Usually this means " +
+                        "the request wasn't a description of a new app to write (a change to an APK you decoded is rebuilt with " +
+                        "Rebuild & install instead), or the model is too small to write a whole app — try a stronger model. " +
+                        "Below is the end of what it sent back.",
                     log = modelReplyLog(),
                 )
             }
