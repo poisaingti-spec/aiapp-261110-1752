@@ -233,3 +233,5 @@ webai/WebAiScreen.kt|web-ai|d6faa514d64b
 webai/WebAsk.kt|web-ask|f92a31ee2bb0
 webai/WebAskSheet.kt|web-ask|002d900ab22d
 builder/BuildAgent.kt|ask-where-before-building|ddb9e8e3a0a6
+chat/ChatViewModel.kt|task-summary in every tab|7d5e8b1ef1d1
+chat/ChatViewModel.kt|task-summary in every tab|c9c4ce12d873

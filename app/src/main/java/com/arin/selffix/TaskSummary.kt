@@ -73,7 +73,7 @@ object TaskSummary {
      */
     fun ensure(answer: String, steps: List<String>, failed: Boolean): String {
         if (steps.isEmpty() || hasSummary(answer)) return answer
-        val done = steps.map { it.lineSequence().first().trim().take(90) }.filter { it.isNotBlank() }.distinct()
+        val done = steps.map { plain(it.lineSequence().first().trim()) }.filter { it.isNotBlank() }.distinct()
         val shown = done.takeLast(6)
         return answer.trimEnd() + "\n\n**Summary — what I did:**\n" +
             (if (done.size > shown.size) "- …and ${done.size - shown.size} earlier steps\n" else "") +
@@ -85,6 +85,33 @@ object TaskSummary {
     }
 
     /** The Build tab's summary for a finished build, made by Arin (no AI). */
+    /** A step in plain English (what it did, not the command), so the owner can follow it without knowing code. */
+    fun plain(cmd: String): String {
+        val c = cmd.removePrefix("$").trim()
+        val first = c.substringBefore(' ').substringAfterLast('/').lowercase()
+        val arg = c.split(Regex("\\s+")).drop(1).lastOrNull { !it.startsWith("-") && it.length > 1 }?.trim('\'', '"')?.substringAfterLast('/')?.take(40).orEmpty()
+        val on = if (arg.isNotBlank()) " ($arg)" else ""
+        return when {
+            c.isBlank() -> ""
+            first in setOf("apkeditor", "apktool") && Regex("\\b(d|decode)\\b").containsMatchIn(c) -> "Unpacked the app so it could be edited$on"
+            first in setOf("apkeditor", "apktool") -> "Rebuilt the app from its unpacked files$on"
+            first in setOf("apksigner", "uber-apk-signer", "rebuild-sign.sh") -> "Signed the app so Android will install it$on"
+            first == "zipalign" -> "Prepared the APK for installing$on"
+            first in setOf("arin-build", "gradle", "gradlew", "./gradlew") -> "Compiled the app$on"
+            first == "adb" && c.contains("install") -> "Installed the app on the phone to test it"
+            first == "adb" -> "Checked the app on the phone"
+            first in setOf("curl", "wget") -> "Downloaded a file$on"
+            first in setOf("apt", "apt-get", "pip", "pip3", "npm", "sdkmanager", "arin-tools") -> "Installed tools it needed$on"
+            first in setOf("git", "gh") -> "Worked with the code on GitHub$on"
+            first in setOf("grep", "rg", "find", "ls", "cat", "head", "tail", "less", "file", "tree", "wc") -> "Looked through the files$on"
+            first in setOf("sed", "awk", "perl", "patch", "python", "python3") -> "Changed files$on"
+            first in setOf("unzip", "zip", "tar", "7z") -> "Packed or unpacked files$on"
+            first in setOf("jadx", "d2j-dex2jar", "androguard", "dexdump") -> "Read the app's code$on"
+            first in setOf("cp", "mv", "mkdir", "rm") -> "Moved or tidied files$on"
+            else -> "Ran: ${c.take(70)}"
+        }
+    }
+
     fun forBuild(success: Boolean, message: String, apkUrl: String?, codeOnlyFiles: Int?): Pair<String, String> = when {
         codeOnlyFiles != null -> "Wrote the code ($codeOnlyFiles file${if (codeOnlyFiles == 1) "" else "s"}); nothing is built yet." to
             "Pick where to build it below."

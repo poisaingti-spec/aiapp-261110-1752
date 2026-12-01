@@ -2334,9 +2334,16 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
             }
         }
         // Direct download links from a free file site (found after the build), when there are some.
-        val text = text0 + result.message.substringAfter("📥", "").let { if (it.isBlank()) "" else "\n\n📥" + it } +
+        val text1 = text0 + result.message.substringAfter("📥", "").let { if (it.isBlank()) "" else "\n\n📥" + it } +
             // ARIN-PROTECTED: explain-after-coding — the code explained in plain English, with suggestions.
             (if (result.explanation.isNotBlank()) "\n\n" + result.explanation.trim() else "")
+        // ARIN-PROTECTED: task-summary in every tab — every finished build ends with what was done and what to do next.
+        val text = if (com.arin.selffix.TaskSummary.hasSummary(text1)) text1 else
+            com.arin.selffix.TaskSummary.forBuild(result.success, result.message, result.apkUrl ?: result.phoneApk, null).let { (did, next) ->
+                text1.trimEnd() + "\n\n**Summary — what I did:** " + (if (result.success) "Wrote and built $name" +
+                    (if (result.testNote.isNotBlank()) ", then tested it (${result.testNote.take(160)})" else "") + "." else did) +
+                    "\n\n**What to do next:** $next"
+            }
         // strict-tab-scope: the failure is kept for the chat this build belongs to only (never another tab's prompt).
         val failChat = f.chat
         var lastFailure = if (result.success) "" else
@@ -4589,6 +4596,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
     fun rebuildAndInstall(projectPath: String? = null) {
         if (rebuilding) return
         val app = getApplication<Application>()
+        val chat = chatId
         com.arin.ArinApp.scope.launch {
             rebuilding = true
             try {
@@ -4612,13 +4620,23 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                 com.arin.builder.ApkRebuild.clearState(app)
                 resumableRebuild = null
                 notice = "Rebuilt ${apk.name}. Opening the installer…"
-                com.arin.builder.ApkInstaller.install(app, apk)
+                val opened = runCatching { com.arin.builder.ApkInstaller.install(app, apk) }
+                // ARIN-PROTECTED: task-summary in every tab — the rebuild ends with what was done, in plain English.
+                postToBuildChat(chat, Message(fromUser = false, text = "✅ **Rebuilt ${apk.name}.**\n\n**Summary — what I did:** Took your edited, " +
+                    "unpacked app, packed it back into an APK, prepared and signed it so Android accepts it" +
+                    (if (opened.isSuccess) ", and opened Android's install screen." else ", but couldn't open the install screen (${opened.exceptionOrNull()?.message?.take(160)}).") +
+                    "\n\n**What to do next:** " + (if (opened.isSuccess) "Tap Install. It's signed with Arin's key, so if another copy of this app " +
+                    "is installed, uninstall that one first." else "Open the APK from Arin's folder to install it, or tap Rebuild & install again.")), null, "")
+                opened.exceptionOrNull()?.let { notice = "Rebuilt, but couldn't open the installer: ${it.message}" }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Throwable) {
                 // Leave the saved state in place so the user can resume or retry from where it stopped.
                 refreshRebuildState()
                 notice = "Rebuild stopped: ${e.message}. Tap Resume rebuild to continue."
+                postToBuildChat(chat, Message(fromUser = false, text = "⚠️ **The rebuild stopped.**\n\n**Summary — what I did:** Started packing your edited app " +
+                    "back into a signed APK, but it stopped: ${e.message.orEmpty().take(300)}\n\n**What to do next:** Tap Resume rebuild to carry " +
+                    "on from where it stopped (your edits are kept), or tell me about the error and I'll fix it."), null, "")
             } finally {
                 rebuilding = false
             }
