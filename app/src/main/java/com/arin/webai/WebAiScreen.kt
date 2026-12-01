@@ -563,6 +563,13 @@ private fun applyView(w: WebView, desktop: Boolean) {
 @SuppressLint("SetJavaScriptEnabled")
 internal fun setUpSite(w: WebView, site: WebAiSite, desktop: Boolean, hooks: SiteHooks, isPopup: Boolean = false, downloadTools: Boolean = true) {
     val c = w.context
+    // A browser tab fills its window. Compose's AndroidView gives a view WRAP_CONTENT layout params unless it already
+    // has some, and Android's WebView reads a wrap-content height as "size the page to its content": the page is then
+    // laid out in a viewport 0 px tall, so every site built to fill the screen (100vh / 100dvh layouts, pop-ups and
+    // dialogs sized to the screen) breaks — its content squashed to the top, its dialogs invisible behind their dimmed
+    // backdrop. Set before the view is added, so it's kept.
+    w.layoutParams = android.view.ViewGroup.LayoutParams(
+        android.view.ViewGroup.LayoutParams.MATCH_PARENT, android.view.ViewGroup.LayoutParams.MATCH_PARENT)
     // Each site's own sign-in storage (on Android versions that support it); set before anything loads.
     val separate = runCatching {
         androidx.webkit.WebViewFeature.isFeatureSupported(androidx.webkit.WebViewFeature.MULTI_PROFILE).also { ok ->
