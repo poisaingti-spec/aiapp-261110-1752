@@ -137,6 +137,7 @@ object Attachments {
             mime.startsWith("image/") && mime != "image/svg+xml" || ext in imageExtensions -> readImage(context, uri, name)
             mime == "application/pdf" || ext == "pdf" -> readPdf(context, uri, name)
             ext in setOf("docx", "xlsx", "pptx", "odt", "ods", "odp", "epub") -> readZipDocument(context, uri, name, ext, mime, size)
+            ext == "apk" || mime == "application/vnd.android.package-archive" -> readZipDocument(context, uri, name, "apk", mime, size)
             ext == "zip" || mime == "application/zip" -> readZipDocument(context, uri, name, "zip", mime, size)
             ext == "rtf" || mime == "application/rtf" || mime == "text/rtf" -> readRtf(context, uri, name, mime, size)
             mime.startsWith("text/") || mime == "application/json" || mime == "application/xml" || ext in textExtensions ->
@@ -311,6 +312,7 @@ object Attachments {
                         "pptx" -> OfficeText.pptx(z, w)
                         "odt", "ods", "odp" -> OfficeText.openDocument(z, w)
                         "epub" -> OfficeText.epub(z, w)
+                        "apk" -> ApkText.write(z, w, MAX_ZIP_ENTRY_BYTES)
                         else -> OfficeText.archive(z, w, MAX_ZIP_ENTRY_BYTES)
                     }
                 }
