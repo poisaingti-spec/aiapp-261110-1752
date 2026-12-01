@@ -198,7 +198,7 @@ internal fun SitePage(site: WebAiSite, onClose: () -> Unit) {
     var popupTitle by remember { mutableStateOf("") }
     var found by remember { mutableStateOf<List<PageJs.Found>?>(null) }
     fun toast(s: String) = Toast.makeText(ctx, s, Toast.LENGTH_LONG).show()
-    fun closePopup() { popup?.let { runCatching { it.stopLoading(); it.destroy() } }; popup = null; popupTitle = "" }
+    fun closePopup() { popup?.let { destroyLater(it) }; popup = null; popupTitle = "" }
     // The site's own upload button: the phone's file picker.
     val siteChooser = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { r ->
         val data = r.data
@@ -373,7 +373,7 @@ internal fun SitePage(site: WebAiSite, onClose: () -> Unit) {
         }
     }
 
-    DisposableEffect(site.id) { onDispose { closePopup(); web?.let { runCatching { siteCookies(it).flush(); it.stopLoading(); it.destroy() } }; web = null } }
+    DisposableEffect(site.id) { onDispose { closePopup(); web?.let { runCatching { siteCookies(it).flush() }; destroyLater(it) }; web = null } }
 
     found?.let { list ->
         AlertDialog(
@@ -455,6 +455,19 @@ internal class SiteHooks(
     val closeWindow: () -> Unit,
     val imageLongPress: (String) -> Unit = {},
 )
+
+/**
+ * Frees a page's WebView safely: stopped now, destroyed a moment later — once Compose has taken it off the screen.
+ * Destroying a WebView while it is still attached (or while a window it just opened is being set up) can crash
+ * Chromium's native code and close Arin.
+ */
+internal fun destroyLater(w: WebView) {
+    runCatching { w.stopLoading() }
+    android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
+        runCatching { (w.parent as? android.view.ViewGroup)?.removeView(w) }
+        runCatching { w.destroy() }
+    }, 600)
+}
 
 /** The cookie store this page uses (its site's own when Android supports separate sign-ins). */
 internal fun siteCookies(w: WebView): CookieManager = runCatching {

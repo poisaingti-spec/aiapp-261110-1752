@@ -79,7 +79,7 @@ private fun HiddenPage(pg: WebAskPages.Page) {
             download = { w, url, ua, disp, mime, cookies ->
                 scope.launch { download(ctx, w, url, ua, disp, mime, cookies)?.let { pg.siteSaved += "Download/Arin/$it" } }
             },
-            openWindow = { pw -> runCatching { pw.destroy() } },
+            openWindow = { pw -> destroyLater(pw) },
             closeWindow = { },
         )
     }
@@ -96,7 +96,7 @@ private fun HiddenPage(pg: WebAskPages.Page) {
             }
         },
     )
-    DisposableEffect(pg) { onDispose { pg.web?.let { runCatching { it.stopLoading(); it.destroy() } }; pg.web = null } }
+    DisposableEffect(pg) { onDispose { pg.web?.let { destroyLater(it) }; pg.web = null } }
 }
 
 /** One background request, start to finish, on its site's hidden page. Fast: short polls, and it never waits longer than needed. */

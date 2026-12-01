@@ -55,7 +55,7 @@ fun WebAskSheet(p: WebAsk.Pending) {
             chooser = { cb, _ -> cb.onReceiveValue(null); Toast.makeText(ctx, "Attach files on the Web AI tab; here only the request goes.", Toast.LENGTH_LONG).show(); true },
             mic = { it.deny() },
             download = { w, url, ua, disp, mime, cookies -> scope.launch { download(ctx, w, url, ua, disp, mime, cookies) } },
-            openWindow = { pw -> runCatching { pw.destroy() } },
+            openWindow = { pw -> destroyLater(pw) },
             closeWindow = { },
         )
     }
@@ -119,5 +119,5 @@ fun WebAskSheet(p: WebAsk.Pending) {
             )
         }
     }
-    DisposableEffect(p) { onDispose { web?.let { runCatching { it.stopLoading(); it.destroy() } }; web = null } }
+    DisposableEffect(p) { onDispose { web?.let { destroyLater(it) }; web = null } }
 }

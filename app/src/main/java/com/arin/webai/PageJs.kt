@@ -3,6 +3,7 @@ package com.arin.webai
 import android.webkit.WebView
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.coroutines.resume
 
 /**
@@ -21,9 +22,13 @@ object PageJs {
         }
     """
 
-    suspend fun eval(w: WebView, js: String): String = suspendCancellableCoroutine { c ->
-        w.evaluateJavascript(js) { r -> if (c.isActive) c.resume(r?.trim('"') ?: "") }
-    }
+    /** Runs [js] on the page; "" if the page is gone or doesn't answer within 20 s (a closed page never answers). */
+    suspend fun eval(w: WebView, js: String): String = withTimeoutOrNull(20_000) {
+        suspendCancellableCoroutine { c ->
+            runCatching { w.evaluateJavascript(js) { r -> if (c.isActive) c.resume(r?.trim('"') ?: "") } }
+                .onFailure { if (c.isActive) c.resume("") }
+        }
+    } ?: ""
 
     /**
      * Gives the file to the page: (1) the site's own upload field (found anywhere on the page), else (2) pasted — or
