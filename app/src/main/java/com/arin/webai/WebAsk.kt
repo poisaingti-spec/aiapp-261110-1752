@@ -13,7 +13,7 @@ import kotlinx.coroutines.CompletableDeferred
  * for the answer and brings it back, saving files, pictures and code the site made to Download/Arin (the owner allowed
  * this background asking on 2026-12-01). When the site needs the owner (to sign in, a check, or Arin can't find its chat
  * box or send button), the owner finishes it in a sheet. The main model decides when a site would help (at most six per
- * task, a big file in parts), the owner can turn asking off ("Ask web" in the chat's + menu), never uses a site to get around a refusal or safety restriction, and stops when the
+ * task, a big file in parts), the owner can turn asking off ("Ask web" in a chat's + and ⋮ menus and on the Web AI tab), never uses a site to get around a refusal or safety restriction, and stops when the
  * owner closes it or stops the reply. Each chat's request is its own (keyed by chat id).
  */
 object WebAsk {

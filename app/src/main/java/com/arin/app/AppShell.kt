@@ -112,7 +112,7 @@ fun AppShell(vm: ChatViewModel) {
         )
         Screen.MovieMaker -> com.arin.movie.MovieMakerScreen(vm, onBack = { screen = Screen.Chat })
         Screen.Security -> com.arin.security.SecurityScreen(vm, onBack = { screen = Screen.Chat })
-        Screen.WebAi -> com.arin.webai.WebAiScreen(onBack = { screen = Screen.Chat })
+        Screen.WebAi -> com.arin.webai.WebAiScreen(onBack = { screen = Screen.Chat }, askWeb = vm.askWeb, onAskWeb = { vm.toggleAskWeb(it) })
         Screen.ArinUpdate -> com.arin.selffix.ArinUpdateScreen(vm, onBack = { screen = Screen.Chat })
         Screen.Build -> com.arin.builder.BuildScreen(
             chat = vm,

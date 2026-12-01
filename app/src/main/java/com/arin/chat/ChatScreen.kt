@@ -847,7 +847,11 @@ private fun ChatMenu(vm: ChatViewModel) {
             Icon(Icons.Filled.MoreVert, contentDescription = "Chat options")
         }
         DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
-            // Turn REA (reverse engineering) on or off for this chat, so its tools work only where you want them.
+            // Ask web: Arin's main model may ask the owner's Web AI sites in the background (off: Arin works alone).
+            DropdownMenuItem(
+                text = { Text(if (vm.askWeb) "✓ Ask web on (your Web AI sites)" else "Ask web off — Arin works alone") },
+                onClick = { open = false; vm.toggleAskWeb(!vm.askWeb) },
+            )
             DropdownMenuItem(
                 text = { Text(if (vm.reaActive()) "✓ Reverse engineering (REA) on" else "Activate reverse engineering (REA)") },
                 onClick = { open = false; vm.toggleRea(!vm.reaActive()) },

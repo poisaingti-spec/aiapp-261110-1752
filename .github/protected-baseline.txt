@@ -230,5 +230,5 @@ chat/ChatViewModel.kt|instant-reply-stop|e573007b9d94
 terminal/Linux.kt|tab-process-stop|06d466b357b6
 app/ReplyService.kt|safe-service-stop|08a2e64b9780
 webai/WebAiScreen.kt|web-ai|d6faa514d64b
-webai/WebAsk.kt|web-ask|06ef4efc40f2
+webai/WebAsk.kt|web-ask|fd11994f3402
 webai/WebAskSheet.kt|web-ask|002d900ab22d

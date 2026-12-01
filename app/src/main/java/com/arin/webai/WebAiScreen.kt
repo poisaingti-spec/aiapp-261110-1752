@@ -82,7 +82,7 @@ import kotlinx.coroutines.withContext
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun WebAiScreen(onBack: () -> Unit) {
+fun WebAiScreen(onBack: () -> Unit, askWeb: Boolean = false, onAskWeb: (Boolean) -> Unit = {}) {
     val ctx = LocalContext.current
     var sites by remember { mutableStateOf(WebAiStore.all(ctx)) }
     var open by remember { mutableStateOf<WebAiSite?>(null) }
@@ -101,10 +101,22 @@ fun WebAiScreen(onBack: () -> Unit) {
     }) { pad ->
         Column(Modifier.padding(pad).fillMaxSize().padding(horizontal = 16.dp)) {
             Text(
-                "AI websites you use yourself, inside Arin. Each keeps its own sign-in. Arin's models never see or use these pages.",
+                "AI websites you use yourself, inside Arin. Each keeps its own sign-in. Arin's models never see the pages you open here.",
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(vertical = 8.dp),
             )
+            // web-ask on/off (the same switch as "Ask web" in a chat's + and ⋮ menus).
+            Card(Modifier.fillMaxWidth().padding(bottom = 8.dp)) {
+                Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Ask web", style = MaterialTheme.typography.titleSmall)
+                        Text(if (askWeb) "On: in chats, Arin's main model may ask these sites in the background and use their best answer."
+                             else "Off: Arin works alone with its own models.",
+                            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    androidx.compose.material3.Switch(checked = askWeb, onCheckedChange = onAskWeb)
+                }
+            }
             if (sites.isEmpty()) {
                 Spacer(Modifier.padding(top = 24.dp))
                 Text("No websites yet.", style = MaterialTheme.typography.titleMedium)
