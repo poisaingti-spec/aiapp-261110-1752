@@ -193,10 +193,13 @@ private fun VideoFilePlayer(url: String) {
                 settings.javaScriptEnabled = true
                 settings.mediaPlaybackRequiresUserGesture = false
                 webChromeClient = WebChromeClient()
+                // Fills its box (a wrap-content WebView gets a 0-px-tall page), and keeps playing in the background.
+                layoutParams = android.view.ViewGroup.LayoutParams(android.view.ViewGroup.LayoutParams.MATCH_PARENT, android.view.ViewGroup.LayoutParams.MATCH_PARENT)
+                com.arin.media.MediaKeepAlive.attach(this)
                 loadDataWithBaseURL(url, html, "text/html", "utf-8", null)
             }
         },
-        onRelease = { it.destroy() },
+        onRelease = { com.arin.media.MediaKeepAlive.detach(it); it.destroy() },
         modifier = Modifier.fillMaxSize(),
     )
 }
@@ -218,10 +221,13 @@ private fun YouTubePlayer(id: String) {
                 settings.domStorageEnabled = true
                 settings.mediaPlaybackRequiresUserGesture = false
                 webChromeClient = WebChromeClient()
+                // Fills its box (a wrap-content WebView gets a 0-px-tall page), and keeps playing in the background.
+                layoutParams = android.view.ViewGroup.LayoutParams(android.view.ViewGroup.LayoutParams.MATCH_PARENT, android.view.ViewGroup.LayoutParams.MATCH_PARENT)
+                com.arin.media.MediaKeepAlive.attach(this)
                 loadDataWithBaseURL("https://www.youtube-nocookie.com", html, "text/html", "utf-8", null)
             }
         },
-        onRelease = { it.destroy() },
+        onRelease = { com.arin.media.MediaKeepAlive.detach(it); it.destroy() },
         modifier = Modifier.fillMaxSize(),
     )
 }

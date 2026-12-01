@@ -462,6 +462,7 @@ internal class SiteHooks(
  * Chromium's native code and close Arin.
  */
 internal fun destroyLater(w: WebView) {
+    com.arin.media.MediaKeepAlive.detach(w)
     runCatching { w.stopLoading() }
     android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
         runCatching { (w.parent as? android.view.ViewGroup)?.removeView(w) }
@@ -525,6 +526,8 @@ internal fun setUpSite(w: WebView, site: WebAiSite, desktop: Boolean, hooks: Sit
     w.settings.allowContentAccess = false
     w.settings.mixedContentMode = android.webkit.WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
     applyView(w, desktop)
+    // A song or video playing on the site keeps playing when Arin goes to the background.
+    com.arin.media.MediaKeepAlive.attach(w)
     w.webViewClient = object : WebViewClient() {
         override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
             val u = request.url
