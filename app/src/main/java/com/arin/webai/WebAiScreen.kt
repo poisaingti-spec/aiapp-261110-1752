@@ -23,7 +23,6 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -39,18 +38,13 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
-import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -58,7 +52,6 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -72,10 +65,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.TextRange
-import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -193,24 +183,8 @@ internal fun SitePage(site: WebAiSite, onClose: () -> Unit) {
     var desktop by remember { mutableStateOf(WebAiStore.desktop(ctx, site)) }
     var popup by remember { mutableStateOf<WebView?>(null) }
     var popupTitle by remember { mutableStateOf("") }
-    // A full address bar: this is a real browser tab, not limited to the site it was opened from — the owner can
-    // type or search any address and navigate anywhere, inside this site's own sign-in storage.
-    var address by remember { mutableStateOf(TextFieldValue(site.url)) }
-    var addressFocused by remember { mutableStateOf(false) }
-    var canGoBack by remember { mutableStateOf(false) }
-    var canGoForward by remember { mutableStateOf(false) }
-    var menuOpen by remember { mutableStateOf(false) }
     var found by remember { mutableStateOf<List<PageJs.Found>?>(null) }
-    // Owner's switches for Arin's two extras. Off = a plain browser tab: nothing of Arin's is added to the page.
-    val toolPrefs = remember { ctx.getSharedPreferences("webai_tools", Context.MODE_PRIVATE) }
-    var attachOn by remember { mutableStateOf(toolPrefs.getBoolean("attach", true)) }
-    var downloadOn by remember { mutableStateOf(toolPrefs.getBoolean("download", true)) }
-    var startUrl by remember { mutableStateOf(site.url) }
     fun toast(s: String) = Toast.makeText(ctx, s, Toast.LENGTH_LONG).show()
-    fun go(raw: String) {
-        val u = WebAiText.normalizeUrl(raw) ?: "https://www.google.com/search?q=" + Uri.encode(raw.trim())
-        web?.loadUrl(u)
-    }
     fun closePopup() { popup?.let { runCatching { it.stopLoading(); it.destroy() } }; popup = null; popupTitle = "" }
     // The site's own upload button: the phone's file picker.
     val siteChooser = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { r ->
@@ -241,10 +215,6 @@ internal fun SitePage(site: WebAiSite, onClose: () -> Unit) {
             },
             closeWindow = { closePopup() },
             imageLongPress = { saveImage = it },
-            urlChanged = { w, url ->
-                if (!addressFocused) address = TextFieldValue(url)
-                canGoBack = w.canGoBack(); canGoForward = w.canGoForward()
-            },
         )
     }
 
@@ -334,75 +304,24 @@ internal fun SitePage(site: WebAiSite, onClose: () -> Unit) {
 
     Scaffold(topBar = {
         Column {
-            // A real browser toolbar: close-tab, back, forward, an editable address bar (search or any URL, not
-            // only the site this tab was opened from), reload/stop, the owner's 📎 attach-to-chat-box button, and a
-            // Chrome-style overflow menu — everything else about this tab behaves like a normal browser tab.
-            Surface(tonalElevation = 2.dp) {
-                Column(Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = 4.dp, vertical = 2.dp)) {
-                    // Row 1: the address bar gets the whole width, like Chrome's.
-                    OutlinedTextField(
-                        value = address,
-                        onValueChange = { address = it },
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp).onFocusChanged { focus ->
-                            addressFocused = focus.isFocused
-                            address = if (focus.isFocused) address.copy(selection = TextRange(0, address.text.length))
-                                      else web?.url?.let { TextFieldValue(it) } ?: address
-                        },
-                        singleLine = true,
-                        textStyle = MaterialTheme.typography.bodyMedium,
-                        placeholder = { Text("Search or type web address") },
-                        trailingIcon = {
-                            IconButton(onClick = { if (progress in 1..99) web?.stopLoading() else web?.reload() }) {
-                                Icon(if (progress in 1..99) Icons.Filled.Close else Icons.Filled.Refresh,
-                                     contentDescription = if (progress in 1..99) "Stop" else "Reload")
-                            }
-                        },
-                        keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(imeAction = androidx.compose.ui.text.input.ImeAction.Go),
-                        keyboardActions = androidx.compose.foundation.text.KeyboardActions(onGo = { go(address.text) }),
-                    )
-                    // Row 2: close tab, back, forward — then Arin's two buttons and the menu on the right.
-                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                        IconButton(onClick = onClose) { Icon(Icons.Filled.Close, contentDescription = "Close tab") }
-                        IconButton(onClick = { web?.takeIf { it.canGoBack() }?.goBack() }, enabled = canGoBack) {
-                            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
-                        }
-                        IconButton(onClick = { web?.takeIf { it.canGoForward() }?.goForward() }, enabled = canGoForward) {
-                            Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = "Forward")
-                        }
-                        Spacer(Modifier.weight(1f))
-                        if (attachOn) IconButton(onClick = { attachPicker.launch(arrayOf("*/*")) }) { Text("📎") }
-                        // Saves what the chat has put on the page: files, pictures and code blocks (pick from a list).
-                        if (downloadOn) IconButton(onClick = { web?.let { w -> scope.launch {
-                            val list = PageJs.findDownloads(w)
-                            if (list.isEmpty()) toast("Nothing to download on this page yet.") else found = list
-                        } } }) { Text("⬇") }
-                        Box {
-                            IconButton(onClick = { menuOpen = true }) { Icon(Icons.Filled.MoreVert, contentDescription = "Menu") }
-                            DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
-                                DropdownMenuItem(
-                                    text = { Text(if (desktop) "Request mobile site" else "Request desktop site") },
-                                    onClick = {
-                                        menuOpen = false; desktop = !desktop; WebAiStore.setDesktop(ctx, site, desktop)
-                                        web?.let { applyView(it, desktop); it.reload() }
-                                    },
-                                )
-                                DropdownMenuItem(
-                                    text = { Text(if (attachOn) "Attach file button: ON" else "Attach file button: OFF") },
-                                    onClick = { menuOpen = false; attachOn = !attachOn; toolPrefs.edit().putBoolean("attach", attachOn).apply() },
-                                )
-                                // Download tools also add a small script to every page, so changing it reopens this page without it.
-                                DropdownMenuItem(
-                                    text = { Text(if (downloadOn) "Download button: ON" else "Download button: OFF (plain browser)") },
-                                    onClick = {
-                                        menuOpen = false; downloadOn = !downloadOn; toolPrefs.edit().putBoolean("download", downloadOn).apply()
-                                        startUrl = web?.url ?: startUrl
-                                    },
-                                )
-                            }
-                        }
-                    }
-                }
-            }
+            TopAppBar(
+                title = { Text(title.ifBlank { site.name }, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                navigationIcon = { IconButton(onClick = onClose) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back to the list") } },
+                actions = {
+                    IconButton(onClick = { attachPicker.launch(arrayOf("*/*")) }) { Text("📎") }
+                    // Saves what the chat has put on the page: files, pictures and code blocks (pick from a list).
+                    IconButton(onClick = { web?.let { w -> scope.launch {
+                        val list = PageJs.findDownloads(w)
+                        if (list.isEmpty()) toast("Nothing to download on this page yet.") else found = list
+                    } } }) { Text("⬇") }
+                    IconButton(onClick = { web?.reload() }) { Icon(Icons.Filled.Refresh, contentDescription = "Reload") }
+                    // Desktop or mobile version of the site (remembered for this site).
+                    TextButton(onClick = {
+                        desktop = !desktop; WebAiStore.setDesktop(ctx, site, desktop)
+                        web?.let { applyView(it, desktop); it.reload() }
+                    }) { Text(if (desktop) "Mobile" else "Desktop") }
+                },
+            )
             if (progress in 1..99) LinearProgressIndicator(progress = { progress / 100f }, modifier = Modifier.fillMaxWidth())
             parts?.let { p ->
                 Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -415,19 +334,16 @@ internal fun SitePage(site: WebAiSite, onClose: () -> Unit) {
         }
     }) { pad ->
         androidx.compose.foundation.layout.Box(Modifier.padding(pad).fillMaxSize().imePadding()) {
-            androidx.compose.runtime.key(downloadOn) {
-                AndroidView(
-                    modifier = Modifier.fillMaxSize(),
-                    factory = { c ->
-                        WebView(c).apply {
-                            setUpSite(this, site, desktop, hooks, downloadTools = downloadOn)
-                            loadUrl(startUrl)
-                            web = this
-                        }
-                    },
-                    onRelease = { runCatching { it.stopLoading(); it.destroy() } },
-                )
-            }
+            AndroidView(
+                modifier = Modifier.fillMaxSize(),
+                factory = { c ->
+                    WebView(c).apply {
+                        setUpSite(this, site, desktop, hooks)
+                        loadUrl(site.url)
+                        web = this
+                    }
+                },
+            )
             // A window the site opened (sign-in pop-up, "open in new window"): shown here inside Arin, not in Chrome.
             popup?.let { pw ->
                 Column(Modifier.fillMaxSize()) {
@@ -525,8 +441,6 @@ internal class SiteHooks(
     val openWindow: (WebView) -> Unit,
     val closeWindow: () -> Unit,
     val imageLongPress: (String) -> Unit = {},
-    /** The page finished loading a new address (for an address bar; back/forward state). */
-    val urlChanged: (WebView, String) -> Unit = { _, _ -> },
 )
 
 /** The cookie store this page uses (its site's own when Android supports separate sign-ins). */
@@ -540,20 +454,11 @@ private fun desktopAgent(w: WebView): String {
     return "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/$ver Safari/537.36"
 }
 
-/**
- * This phone's Chrome identity without the "; wv" / "Version/4.0" marks that say "embedded WebView" — many sites
- * (bot checks, sign-in pages, video and chat sites) refuse or break for a WebView but work for Chrome.
- */
-private fun chromeAgent(w: WebView): String =
-    android.webkit.WebSettings.getDefaultUserAgent(w.context).replace("; wv)", ")").replace(" Version/4.0", "")
-
 /** Desktop or mobile version of the site. */
 private fun applyView(w: WebView, desktop: Boolean) {
-    w.settings.userAgentString = if (desktop) desktopAgent(w) else chromeAgent(w)
+    w.settings.userAgentString = if (desktop) desktopAgent(w) else null
     w.settings.useWideViewPort = true
-    // Overview mode only for the desktop page; on a phone page it can leave the layout and fixed pop-ups out of step
-    // with what's on screen (a site's pop-up ends up off-screen). Chrome doesn't use it for mobile pages.
-    w.settings.loadWithOverviewMode = desktop
+    w.settings.loadWithOverviewMode = true
 }
 
 /**
@@ -561,9 +466,9 @@ private fun applyView(w: WebView, desktop: Boolean) {
  * that try to open "in the browser" load here — and only non-web things (email, phone, app stores) go to their apps.
  */
 @SuppressLint("SetJavaScriptEnabled")
-internal fun setUpSite(w: WebView, site: WebAiSite, desktop: Boolean, hooks: SiteHooks, isPopup: Boolean = false, downloadTools: Boolean = true) {
+internal fun setUpSite(w: WebView, site: WebAiSite, desktop: Boolean, hooks: SiteHooks, isPopup: Boolean = false) {
     val c = w.context
-    // A browser tab fills its window. Compose's AndroidView gives a view WRAP_CONTENT layout params unless it already
+    // A site page fills its window. Compose's AndroidView gives a view WRAP_CONTENT layout params unless it already
     // has some, and Android's WebView reads a wrap-content height as "size the page to its content": the page is then
     // laid out in a viewport 0 px tall, so every site built to fill the screen (100vh / 100dvh layouts, pop-ups and
     // dialogs sized to the screen) breaks — its content squashed to the top, its dialogs invisible behind their dimmed
@@ -585,7 +490,6 @@ internal fun setUpSite(w: WebView, site: WebAiSite, desktop: Boolean, hooks: Sit
     cookies.setAcceptThirdPartyCookies(w, true)
     w.settings.javaScriptEnabled = true
     w.settings.domStorageEnabled = true
-    w.settings.mediaPlaybackRequiresUserGesture = false   // videos/audio on a page play like in Chrome
     w.settings.builtInZoomControls = true
     w.settings.displayZoomControls = false
     w.settings.setSupportMultipleWindows(true)
@@ -602,13 +506,7 @@ internal fun setUpSite(w: WebView, site: WebAiSite, desktop: Boolean, hooks: Sit
             if (u.host?.endsWith("accounts.google.com") == true && view.settings.userAgentString != android.webkit.WebSettings.getDefaultUserAgent(c)) {
                 view.settings.userAgentString = null; view.loadUrl(u.toString()); return true
             }
-            if (u.scheme == "http" || u.scheme == "https") {
-                // Back from Google's sign-in (which keeps the in-app identity) to the Chrome-like one everywhere else.
-                if (u.host?.endsWith("accounts.google.com") != true && view.settings.userAgentString == android.webkit.WebSettings.getDefaultUserAgent(c)) {
-                    view.settings.userAgentString = chromeAgent(view); view.loadUrl(u.toString()); return true
-                }
-                return false
-            }
+            if (u.scheme == "http" || u.scheme == "https") return false
             if (u.scheme == "intent") {
                 // "Open in the browser" links: the web address inside them loads here, in Arin.
                 val i = runCatching { Intent.parseUri(u.toString(), Intent.URI_INTENT_SCHEME) }.getOrNull()
@@ -624,17 +522,16 @@ internal fun setUpSite(w: WebView, site: WebAiSite, desktop: Boolean, hooks: Sit
             }
             return true
         }
-        // A page that can't load says why (instead of staying blank), like Chrome's error page.
+        // A page that can't load says why (instead of staying blank). A load that was simply stopped isn't an error.
         override fun onReceivedError(view: WebView, request: WebResourceRequest, error: android.webkit.WebResourceError) {
-            if (request.isForMainFrame) Toast.makeText(c, "Couldn't open ${request.url.host ?: "page"}: ${error.description}", Toast.LENGTH_LONG).show()
+            if (request.isForMainFrame && !error.description.toString().contains("ERR_ABORTED"))
+                Toast.makeText(c, "Couldn't open ${request.url.host ?: "page"}: ${error.description}", Toast.LENGTH_LONG).show()
         }
         override fun onReceivedSslError(view: WebView, handler: android.webkit.SslErrorHandler, error: android.net.http.SslError) {
             handler.cancel()
             Toast.makeText(c, "Blocked ${error.url.substringAfter("://").substringBefore('/')}: its security certificate isn't valid.", Toast.LENGTH_LONG).show()
         }
-        override fun onPageFinished(view: WebView, url: String) {
-            cookies.flush(); if (downloadTools) view.evaluateJavascript(PageJs.DOWNLOAD_HOOK, null); hooks.urlChanged(view, url)
-        }
+        override fun onPageFinished(view: WebView, url: String) { cookies.flush(); view.evaluateJavascript(PageJs.DOWNLOAD_HOOK, null) }
     }
     w.webChromeClient = object : WebChromeClient() {
         override fun onProgressChanged(view: WebView, newProgress: Int) { hooks.progress(newProgress) }
@@ -649,7 +546,7 @@ internal fun setUpSite(w: WebView, site: WebAiSite, desktop: Boolean, hooks: Sit
             // A window the page opens by itself (ads, trackers, hidden helpers) would cover the site: refused.
             if (!isUserGesture) return false
             val pw = WebView(view.context)
-            setUpSite(pw, site, desktop, hooks, isPopup = true, downloadTools = downloadTools)
+            setUpSite(pw, site, desktop, hooks, isPopup = true)
             (resultMsg.obj as? WebView.WebViewTransport)?.webView = pw
             resultMsg.sendToTarget()
             hooks.openWindow(pw)
@@ -659,12 +556,12 @@ internal fun setUpSite(w: WebView, site: WebAiSite, desktop: Boolean, hooks: Sit
     }
     w.setDownloadListener { url, ua, disposition, mimeType, _ -> hooks.download(w, url, ua, disposition, mimeType, cookies) }
     // Download links the site makes on the page stay saveable (also before the page has finished loading).
-    if (downloadTools) runCatching {
+    runCatching {
         if (androidx.webkit.WebViewFeature.isFeatureSupported(androidx.webkit.WebViewFeature.DOCUMENT_START_SCRIPT))
             androidx.webkit.WebViewCompat.addDocumentStartJavaScript(w, PageJs.DOWNLOAD_HOOK, setOf("*"))
     }
     // Long-press a picture on the page (one the AI made, say) to save it to the phone.
-    if (downloadTools) w.setOnLongClickListener {
+    w.setOnLongClickListener {
         val h = w.hitTestResult
         val url = h.extra
         if ((h.type == WebView.HitTestResult.IMAGE_TYPE || h.type == WebView.HitTestResult.SRC_IMAGE_ANCHOR_TYPE) && !url.isNullOrBlank()) {
