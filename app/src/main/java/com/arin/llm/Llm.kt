@@ -52,7 +52,7 @@ object Llm {
         }
         if (model.isBlank()) throw LlmException("Pick a model first, or type a model id in Settings → Custom API.")
         return when (provider) {
-            Provider.Free -> freeStream(model, system, turns, maxTokens)
+            Provider.Free -> ThinkFilter.wrap(model, freeStream(model, system, turns, maxTokens))
             Provider.Gemini -> lessThinking(boss && !hard) { low -> openAiStream("$GEMINI_BASE/chat/completions", bearer(key), model, system, turns, maxTokens = maxTokens, lowReasoning = low) }
             // OpenAI's newer models take max_completion_tokens; leave ChatGPT on its default.
             Provider.ChatGPT -> openAiStream("$OPENAI_BASE/chat/completions", bearer(key), model, system, turns)
@@ -67,7 +67,8 @@ object Llm {
                 // ARIN-PROTECTED: credit-saver — stay under a free pool's requests-per-minute limit (waits, never fails).
                 val direct = kotlinx.coroutines.flow.flow {
                     com.arin.selffix.CreditSaver.throttle(ep.baseUrl)
-                    direct0.collect { emit(it) }
+                    // Reasoning written into the reply (often only its closing </think>) goes to the reasoning, not the answer.
+                    ThinkFilter.wrap(model, direct0).collect { emit(it) }
                 }
                 // ARIN-PROTECTED: claude-harness for Custom APIs — the same API, key and model (never changed), run
                 // through the Claude Code harness for its tools and caching. If the harness can't start, the API is
