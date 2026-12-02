@@ -5005,9 +5005,6 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                 val savedLine = saved?.let { "📦 **${it.line}**" }
                     ?: "⚠️ **Couldn't save it to Downloads:** ${savedResult.exceptionOrNull()?.let { it.message ?: it.javaClass.simpleName }.orEmpty()}. " +
                         "It is NOT in your Download folder — tap **Save to Phone (Downloads)** below to try again."
-                // ARIN-PROTECTED: test-before-handover — a rebuilt APK is checked by the rebuild itself (zip-aligned, signed,
-                // signature-verified) and handed over at once: no emulator or device test (owner's order, 2026-12-02);
-                // GitHub's emulator is only for Build mode (source).
                 // ARIN-PROTECTED: task-summary in every tab — the rebuild ends with what was done, in plain English.
                 postToBuildChat(chat, Message(fromUser = false, apkPath = shareable.absolutePath,
                     text = "✅ **Rebuilt ${apk.name}.**\n\n$savedLine\n\n**Summary — what I did:** Took your edited, " +
