@@ -3907,12 +3907,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                         val wd = workDirOf(run.chat)
                         // ARIN-PROTECTED: bounded-retry — the same failed command isn't repeated without a change in between.
                         val blocked = if (allowed && shellProblem == null && cmd != null && action == null)
-                            (run.retries.check(cmd, wd) ?: run.adb.check(cmd)?.let { why ->
-                                // Install cap reached: the APK is (made sure to be) in Downloads; say how to install it by hand.
-                                val saved = saveApksBeforeInstall(run, cmd, wd).lastOrNull() ?: run.savedApks.lastOrNull()
-                                why + " " + (saved?.let { "The signed APK is already saved in Downloads as ${it.name} (${it.path}). " } ?: "") +
-                                    com.arin.builder.DownloadsExport.manualInstall(saved) + " Tell the person this and stop trying to install."
-                            }) else null
+                            (run.retries.check(cmd, wd) ?: adbBlocked(run, cmd, wd)) else null
                         // Before any adb / terminal install: the APK it installs is saved to Downloads first.
                         val preSaved = if (allowed && shellProblem == null && blocked == null && cmd != null && action == null &&
                             com.arin.terminal.AdbGuard.isInstall(cmd)) saveApksBeforeInstall(run, cmd, wd) else emptyList()
@@ -3947,20 +3942,8 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                                 // A file changed through the shell (sed -i, python, cp, apktool d…) is a change too: the fixed
                                 // rebuild that follows must run instead of being refused as the same failed command.
                                 if (r.exitCode == 0 && com.arin.terminal.RetryGuard.mutates(cmd)) run.retries.changed()
-                                // A signed APK was just made (the last APK path it printed): save it to Downloads at once, before anything installs it.
-                                if (r.exitCode == 0 && com.arin.terminal.AdbGuard.signs(cmd)) {
-                                    val made = com.arin.terminal.AdbGuard.printedApks(r.combined()).takeLast(1)
-                                        .mapNotNull { com.arin.terminal.AdbGuard.hostFile(app, it, r.cwd ?: wd) }
-                                    apkNote += saveApks(run, made).joinToString("") { "\n${it.line}" }
-                                }
-                                // Phone installs: at most 2 failed tries in this task, then stop and give the manual steps.
-                                if (run.adb.record(cmd, r.exitCode, r.combined())) {
-                                    val saved = run.savedApks.lastOrNull()
-                                    apkNote += "\nSTOP: phone install / adb failed ${com.arin.terminal.AdbGuard.MAX_TRIES} times — no more install, " +
-                                        "pairing or adb retries in this task. " +
-                                        (saved?.let { "The signed APK is already saved in Downloads as ${it.name} (${it.path}). " } ?: "") +
-                                        com.arin.builder.DownloadsExport.manualInstall(saved) + " Tell the person this and finish."
-                                }
+                                // Signed APK made → saved to Downloads; phone installs capped at 2 failed tries.
+                                apkNote += afterCommand(run, cmd, wd, r)
                             }
                             com.arin.data.CommandRun(label, (if (saveCredits) shorten(r.combined()) else r.forModel()) + apkNote + (moved?.let { "\n(working folder is now $it)" } ?: ""), r.exitCode)
                         }
@@ -4306,14 +4289,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                         if (wireNudges < 2 && Prompt.hasUnreadToolCall(full)) {
                             wireNudges++
                             turns += Turn(false, full)
-                            turns += Turn(
-                                true,
-                                "Your last step was written in a function-call format (DSML / invoke / function_calls) that Arin can't " +
-                                    "run, so NOTHING ran. Never use that format. Send the step again in Arin's format, as the last thing " +
-                                    "in your reply: <run>the exact command</run> (or <write path=\"…\">…</write>, <read path=\"…\"/>, " +
-                                    "<edit …>). If the task is finished, give the final answer instead, ending with **Summary — what I did:** " +
-                                    "and **What to do next:**.",
-                            )
+                            turns += Turn(true, WIRE_NUDGE)
                             run.liveText = ""
                             continue
                         }
@@ -4391,11 +4367,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                     answer = com.arin.selffix.TaskSummary.ensure(answer, steps.map { it.command }, steps.lastOrNull()?.exitCode.let { it != null && it != 0 })
                 }
                 // Never end on a step that didn't run, without a word: say so, and what to do (it's never shown as done).
-                if (failure == null && !stopped && Prompt.hasUnreadToolCall(answer) && !com.arin.selffix.TaskSummary.hasSummary(answer)) {
-                    answer = answer.trimEnd() + "\n\n**Summary — what I did:** I tried to run the next step, but the model wrote it in a " +
-                        "format Arin can't run (even after being asked twice to resend it), so that step did NOT run." +
-                        "\n\n**What to do next:** Say **carry on** to try again, or pick another model."
-                }
+                if (failure == null && !stopped) answer = withUnreadNote(answer)
             }
             fun finish() {
                 run.checkpointJob?.cancel()
@@ -4739,6 +4711,45 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         }
         out.lastOrNull()?.let { run.status = it.line }
         return out
+    }
+
+    /** Why an adb / phone-install command isn't run (the 2-try cap is reached), with where the APK is and how to install it. */
+    private suspend fun adbBlocked(run: Run, cmd: String, wd: String?): String? {
+        val why = run.adb.check(cmd) ?: return null
+        // Install cap reached: the APK is (made sure to be) in Downloads; say how to install it by hand.
+        val saved = saveApksBeforeInstall(run, cmd, wd).lastOrNull() ?: run.savedApks.lastOrNull()
+        return why + " " + (saved?.let { "The signed APK is already saved in Downloads as ${it.name} (${it.path}). " } ?: "") +
+            com.arin.builder.DownloadsExport.manualInstall(saved) + " Tell the person this and stop trying to install."
+    }
+
+    /**
+     * After a terminal command: a signed APK it made (the last APK path it printed) is saved to Downloads at once, and
+     * phone installs get at most 2 failed tries in this task (then: stop, with the manual steps). Returns notes for the model.
+     */
+    private suspend fun afterCommand(run: Run, cmd: String, wd: String?, r: com.arin.terminal.Termux.Result): String {
+        val app = getApplication<Application>()
+        var note = ""
+        if (r.exitCode == 0 && com.arin.terminal.AdbGuard.signs(cmd)) {
+            val made = com.arin.terminal.AdbGuard.printedApks(r.combined()).takeLast(1)
+                .mapNotNull { com.arin.terminal.AdbGuard.hostFile(app, it, r.cwd ?: wd) }
+            note += saveApks(run, made).joinToString("") { "\n${it.line}" }
+        }
+        if (run.adb.record(cmd, r.exitCode, r.combined())) {
+            val saved = run.savedApks.lastOrNull()
+            note += "\nSTOP: phone install / adb failed ${com.arin.terminal.AdbGuard.MAX_TRIES} times — no more install, " +
+                "pairing or adb retries in this task. " +
+                (saved?.let { "The signed APK is already saved in Downloads as ${it.name} (${it.path}). " } ?: "") +
+                com.arin.builder.DownloadsExport.manualInstall(saved) + " Tell the person this and finish."
+        }
+        return note
+    }
+
+    /** [answer] that ends on a tool call Arin couldn't run: never silently — it says the step didn't run and what to do. */
+    private fun withUnreadNote(answer: String): String {
+        if (!Prompt.hasUnreadToolCall(answer) || com.arin.selffix.TaskSummary.hasSummary(answer)) return answer
+        return answer.trimEnd() + "\n\n**Summary — what I did:** I tried to run the next step, but the model wrote it in a " +
+            "format Arin can't run (even after being asked twice to resend it), so that step did NOT run." +
+            "\n\n**What to do next:** Say **carry on** to try again, or pick another model."
     }
 
     /** The APKs an install command [cmd] (run in [workDir]) names, saved to Downloads before it runs. */
@@ -5540,6 +5551,13 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     companion object {
+        /** Sent back when a reply's tool call was in a function-call format Arin can't run (so nothing ran). */
+        const val WIRE_NUDGE = "Your last step was written in a function-call format (DSML / invoke / function_calls) that Arin can't " +
+            "run, so NOTHING ran. Never use that format. Send the step again in Arin's format, as the last thing " +
+            "in your reply: <run>the exact command</run> (or <write path=\"…\">…</write>, <read path=\"…\"/>, " +
+            "<edit …>). If the task is finished, give the final answer instead, ending with **Summary — what I did:** " +
+            "and **What to do next:**."
+
         /** Appended to the system prompt in voice mode so replies sound like a real spoken conversation. */
         const val VOICE_SPOKEN_STYLE = "\n\nVOICE MODE: Your reply is being spoken aloud, so talk like a real person on a call, " +
             "not like written text. Keep it short and conversational — usually one to three sentences unless more is truly needed. " +
