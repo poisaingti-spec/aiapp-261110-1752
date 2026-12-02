@@ -85,6 +85,10 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         val savedApks = mutableListOf<com.arin.builder.DownloadsExport.Saved>()
         /** The shareable copy of the newest saved APK, for the reply's Install / Share buttons. */
         var apkPath = ""
+        /** "Saved to Downloads" lines for the command about to run (its APK was saved before it installs it). */
+        var preSavedNote = ""
+        /** Replies sent back because their tool call was in a format Arin can't run (at most twice). */
+        var wireNudges = 0
         var liveText by mutableStateOf("")
         var liveThinking by mutableStateOf("")
         /** Which model is working right now ("DeepSeek", "GPT-6 Luna", "Claude"). */
@@ -3495,8 +3499,6 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
             var webSteps = 0
             var nudges = 0
             var buildNudges = 0
-            /** Replies sent back because their tool call was in a format Arin can't run (at most twice). */
-            var wireNudges = 0
             var researchNudges = 0
             var stopped = false
             var failStreak = 0
@@ -3907,10 +3909,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                         val wd = workDirOf(run.chat)
                         // ARIN-PROTECTED: bounded-retry — the same failed command isn't repeated without a change in between.
                         val blocked = if (allowed && shellProblem == null && cmd != null && action == null)
-                            (run.retries.check(cmd, wd) ?: adbBlocked(run, cmd, wd)) else null
-                        // Before any adb / terminal install: the APK it installs is saved to Downloads first.
-                        val preSaved = if (allowed && shellProblem == null && blocked == null && cmd != null && action == null &&
-                            com.arin.terminal.AdbGuard.isInstall(cmd)) saveApksBeforeInstall(run, cmd, wd) else emptyList()
+                            beforeCommand(run, cmd, wd) else null
                         val step0 = if (!allowed) {
                             com.arin.data.CommandRun(label, "The person chose not to allow this.", null, ran = false)
                         } else if (shellProblem != null) {
@@ -3936,16 +3935,15 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                             // Where this chat's task now is (a `cd` holds for its next command); a change lets retries run again.
                             val moved = if (action == null) r.cwd?.takeIf { it != wd }?.also { setWorkDir(run.chat, it) } else null
                             if (action != null && action !is Prompt.AgentAction.Read && r.exitCode == 0) run.retries.changed()
-                            var apkNote = preSaved.joinToString("") { "\n${it.line}" }
                             if (action == null) {
                                 run.retries.record(cmd!!, wd, r.exitCode == 0, r.combined().takeLast(300))
                                 // A file changed through the shell (sed -i, python, cp, apktool d…) is a change too: the fixed
                                 // rebuild that follows must run instead of being refused as the same failed command.
                                 if (r.exitCode == 0 && com.arin.terminal.RetryGuard.mutates(cmd)) run.retries.changed()
-                                // Signed APK made → saved to Downloads; phone installs capped at 2 failed tries.
-                                apkNote += afterCommand(run, cmd, wd, r)
                             }
-                            com.arin.data.CommandRun(label, (if (saveCredits) shorten(r.combined()) else r.forModel()) + apkNote + (moved?.let { "\n(working folder is now $it)" } ?: ""), r.exitCode)
+                            // Signed APK made → saved to Downloads; phone installs capped at 2 failed tries.
+                            com.arin.data.CommandRun(label, (if (saveCredits) shorten(r.combined()) else r.forModel()) +
+                                (if (action == null) afterCommand(run, cmd!!, wd, r) else "") + (moved?.let { "\n(working folder is now $it)" } ?: ""), r.exitCode)
                         }
                         // A search that just found nothing (grep/find exit 1, a closed pipe) is not an error: no red ✗, no research.
                         val step = if (step0.ran && com.arin.selffix.TeamWork.nothingFound(step0.exitCode, step0.output))
@@ -4286,8 +4284,8 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                         }
                         // A tool call in the model's own function-call format (DeepSeek "｜DSML｜invoke…", Qwen <function=…>) that
                         // Arin couldn't read: nothing ran, so the reply would just stop. Send it back to resend it properly.
-                        if (wireNudges < 2 && Prompt.hasUnreadToolCall(full)) {
-                            wireNudges++
+                        if (run.wireNudges < 2 && Prompt.hasUnreadToolCall(full)) {
+                            run.wireNudges++
                             turns += Turn(false, full)
                             turns += Turn(true, WIRE_NUDGE)
                             run.liveText = ""
@@ -4713,9 +4711,19 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         return out
     }
 
-    /** Why an adb / phone-install command isn't run (the 2-try cap is reached), with where the APK is and how to install it. */
-    private suspend fun adbBlocked(run: Run, cmd: String, wd: String?): String? {
-        val why = run.adb.check(cmd) ?: return null
+    /**
+     * Before a terminal command: why it isn't run (the same failed command, or the 2-try phone-install cap), else null.
+     * An install command's APK is saved to Downloads first.
+     */
+    private suspend fun beforeCommand(run: Run, cmd: String, wd: String?): String? {
+        run.preSavedNote = ""
+        run.retries.check(cmd, wd)?.let { return it }
+        val why = run.adb.check(cmd)
+        if (why == null) {
+            // Before any adb / terminal install: the APK it installs is saved to Downloads first.
+            if (com.arin.terminal.AdbGuard.isInstall(cmd)) run.preSavedNote = saveApksBeforeInstall(run, cmd, wd).joinToString("") { "\n${it.line}" }
+            return null
+        }
         // Install cap reached: the APK is (made sure to be) in Downloads; say how to install it by hand.
         val saved = saveApksBeforeInstall(run, cmd, wd).lastOrNull() ?: run.savedApks.lastOrNull()
         return why + " " + (saved?.let { "The signed APK is already saved in Downloads as ${it.name} (${it.path}). " } ?: "") +
@@ -4728,7 +4736,8 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
      */
     private suspend fun afterCommand(run: Run, cmd: String, wd: String?, r: com.arin.terminal.Termux.Result): String {
         val app = getApplication<Application>()
-        var note = ""
+        var note = run.preSavedNote
+        run.preSavedNote = ""
         if (r.exitCode == 0 && com.arin.terminal.AdbGuard.signs(cmd)) {
             val made = com.arin.terminal.AdbGuard.printedApks(r.combined()).takeLast(1)
                 .mapNotNull { com.arin.terminal.AdbGuard.hostFile(app, it, r.cwd ?: wd) }
