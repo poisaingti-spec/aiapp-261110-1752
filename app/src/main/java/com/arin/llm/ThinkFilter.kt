@@ -35,9 +35,10 @@ class ThinkFilter(private val model: String) {
                 s = s.substring(m.range.last + 1)
                 continue
             }
-            // Keep a possible half tag at the end for the next chunk.
+            // Keep a possible half reasoning tag at the end for the next chunk (only the start of one of OUR tags is held,
+            // so other tags and their attributes pass straight through, whole and unchanged).
             val lt = s.lastIndexOf('<')
-            val keep = if (lt >= 0 && s.length - lt <= MAX_TAG && PARTIAL.matches(s.substring(lt))) s.length - lt else 0
+            val keep = if (lt >= 0 && s.length - lt <= MAX_TAG && partialTag(s.substring(lt))) s.length - lt else 0
             if (s.length > keep) out += inside to s.substring(0, s.length - keep)
             held = s.takeLast(keep)
             break
@@ -49,9 +50,18 @@ class ThinkFilter(private val model: String) {
     fun flush(): List<Pair<Boolean, String>> = if (held.isEmpty()) emptyList() else listOf(inside to held).also { held = "" }
 
     companion object {
-        private val TAG = Regex("""<(/?)(think|thinking|analysis|reasoning)>""", RegexOption.IGNORE_CASE)
-        private val PARTIAL = Regex("""</?[a-zA-Z]{0,9}""")
-        private const val MAX_TAG = 12
+        /** A reasoning tag, also with attributes (<think id="_1">) — the whole tag is taken out, never half of it. */
+        private val TAG = Regex("""<(/?)(think|thinking|analysis|reasoning)(?:\s[^<>]{0,120})?>""", RegexOption.IGNORE_CASE)
+        private val NAMES = listOf("think", "thinking", "analysis", "reasoning")
+        private const val MAX_TAG = 140
+
+        /** True for the unfinished start of a reasoning tag ("<thi", "</reason", "<think id=\"_"). */
+        private fun partialTag(t: String): Boolean {
+            val m = Regex("""^</?([a-zA-Z]{0,9})(\s[^<>]*)?$""").find(t) ?: return false
+            val name = m.groupValues[1].lowercase()
+            val attrs = m.groupValues[2]
+            return if (attrs.isEmpty()) NAMES.any { it.startsWith(name) } else name in NAMES
+        }
 
         /** Models seen writing reasoning without the opening tag (their replies start inside the reasoning). */
         private val unopened: MutableSet<String> = ConcurrentHashMap.newKeySet()
@@ -74,10 +84,10 @@ class ThinkFilter(private val model: String) {
          * everything up to the last unmatched closing tag, and every <think>…</think> block, is taken out.
          */
         fun clean(reply: String): String {
-            var r = reply.replace(Regex("""(?is)<(think|thinking|analysis|reasoning)>.*?</\1>"""), "")
-            val last = Regex("""(?i)</(think|thinking|analysis|reasoning)>""").findAll(r).lastOrNull()
+            var r = reply.replace(Regex("""(?is)<(think|thinking|analysis|reasoning)(?:\s[^<>]{0,120})?>.*?</\1\s*>"""), "")
+            val last = Regex("""(?i)</(think|thinking|analysis|reasoning)\s*>""").findAll(r).lastOrNull()
             if (last != null) r = r.substring(last.range.last + 1)
-            return r.replace(Regex("""(?i)<(think|thinking|analysis|reasoning)>[\s\S]*$"""), "").trimStart()
+            return r.replace(Regex("""(?i)<(think|thinking|analysis|reasoning)(?:\s[^<>]{0,120})?>[\s\S]*$"""), "").trimStart()
         }
     }
 }

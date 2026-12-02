@@ -138,5 +138,7 @@ fun AppShell(vm: ChatViewModel) {
     androidx.compose.foundation.layout.Box(androidx.compose.ui.Modifier.fillMaxSize().statusBarsPadding().padding(top = 60.dp), contentAlignment = androidx.compose.ui.Alignment.TopCenter) {
         com.arin.selffix.InstallProgressPill()
     }
+    // Before a built APK is tested: where to test it (Virtual Master VM, this phone, GitHub, or Downloads only).
+    com.arin.terminal.TestTargetDialog()
     }
 }

@@ -218,8 +218,19 @@ object Prompt {
         """invoke\s+name\s*=\s*["']([A-Za-z_][\w.-]*)["']\s*>([\s\S]*?)(?=</\s*\|?[^>]*?(?:parameter|invoke|function|calls)[^>]*>|\z)""",
         RegexOption.IGNORE_CASE,
     )
-    private val dsmlTag = Regex("""</?\s*\|?\s*(DSML|channel|message|function|tool_call|tool_calls|invoke|parameter|calls|antml:[\w-]+)\b[^>]*>""", RegexOption.IGNORE_CASE)
-    private val dsmlOpen = Regex("""<\|[^>]*$""")
+    // Wire-format markers use an ASCII "|" or DeepSeek's full-width "｜" (<｜DSML｜invoke …>, <｜tool▁calls▁begin｜>).
+    // Each is taken out WHOLE — its name and every attribute — so no fragment such as ="_1" is ever left in the text.
+    private val dsmlTag = Regex("""</?\s*[|｜]?\s*(?:DSML\s*[|｜]\s*)?(DSML|channel|message|function|tool_call|tool_calls|invoke|parameter|calls|antml:[\w-]+)\b(?:[^<>"']|"[^"]*"|'[^']*')*>""", RegexOption.IGNORE_CASE)
+    private val dsmlOpen = Regex("""<\s*[|｜][^>]*$""")
+    /** DeepSeek's special tokens, e.g. <｜tool▁calls▁begin｜>, <｜end▁of▁sentence｜>. */
+    private val specialToken = Regex("""<\s*[|｜][^<>|｜\n]{1,60}[|｜]\s*>""")
+    /** A whole function-call block, from its "<…invoke" through "</…invoke>" (or the end while it's still arriving). */
+    private val invokeBlock = Regex(
+        """<\s*[|｜]?\s*(?:DSML\s*[|｜]\s*)?invoke\b(?:[^<>"']|"[^"]*"|'[^']*')*>[\s\S]*?(?:</\s*[|｜]?\s*(?:DSML\s*[|｜]\s*)?invoke\s*>|\z)""",
+        RegexOption.IGNORE_CASE,
+    )
+    /** A wire-format tag still being written at the very end of a streamed reply (no ">" yet): hidden until it's whole. */
+    private val wireTail = Regex("""<\s*/?\s*[|｜]?\s*(?:DSML\s*[|｜]\s*)?(?:invoke|parameter|function|tool_calls?|antml:[\w-]*)\b[^<>]*$""", RegexOption.IGNORE_CASE)
 
     /** A run command written in the function-call format, if any (used when <run> wasn't found). */
     private fun invokedRun(reply: String): String? =
@@ -598,14 +609,18 @@ object Prompt {
 
     /** The reply with tool tags taken out, for showing and saving. */
     private val inlineCode = Regex("""`[^`\n]*<[^`\n]*`""")
+    /** A fenced code block (also one still being streamed, with no closing fence yet). */
+    private val fencedCode = Regex("""(?m)^[ \t]*```[^\n]*\n[\s\S]*?(?:^[ \t]*```[ \t]*$|\z)""")
 
     /**
      * Tags the model only mentions, like "I never sent the `<build>` tag", are text, not requests: hide such
-     * inline-code spans while tags are handled, then put them back.
+     * inline-code spans while tags are handled, then put them back. Fenced code blocks are hidden the same way, so XML,
+     * HTML or Kotlin inside them (<message …>, <parameter name="_1">, <new …>) is shown exactly as written.
      */
     private fun <T> withCodeMasked(text: String, block: (String) -> T, restore: (T, (String) -> String) -> T): T {
         val saved = mutableListOf<String>()
-        val masked = inlineCode.replace(text) { m -> saved += m.value; "\u0000${saved.size - 1}\u0000" }
+        val fenced = fencedCode.replace(text) { m -> saved += m.value; "\u0000${saved.size - 1}\u0000" }
+        val masked = inlineCode.replace(fenced) { m -> saved += m.value; "\u0000${saved.size - 1}\u0000" }
         val unmask: (String) -> String = { t -> Regex("\u0000(\\d+)\u0000").replace(t) { saved[it.groupValues[1].toInt()] } }
         return restore(block(masked), unmask)
     }
@@ -628,7 +643,9 @@ object Prompt {
             .replace(drawTag, "")
             .replace(imagesTag, "").replace(videosTag, "").replace(fetchTag, "").replace(downloadTag, "")
             .replace(Regex("""<(images|videos|fetch|download)\b[\s\S]*$"""), "")
-            .replace(Regex("""</?(run|tool|build|update_arin|images|videos|fetch|download|recall|draw|install|write|read|edit|old|new)\b[^>]*>"""), "")
-            .replace(invokeTag, "").replace(dsmlTag, "").replace(dsmlOpen, "")
+            .replace(Regex("""</?(run|tool|build|update_arin|images|videos|fetch|download|recall|draw|install|write|read|edit|old|new)(?![\w-])(?:[^<>"']|"[^"]*"|'[^']*')*>"""), "")
+            // Whole function-call blocks first (with their "<｜DSML｜" prefix), then any marker left on its own.
+            .replace(invokeBlock, "").replace(invokeTag, "").replace(dsmlTag, "").replace(specialToken, "")
+            .replace(dsmlOpen, "").replace(wireTail, "")
             .trimEnd()
 }

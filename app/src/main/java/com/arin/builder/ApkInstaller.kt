@@ -1,11 +1,7 @@
 package com.arin.builder
 
-import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
-import android.os.Build
-import android.os.Environment
-import android.provider.MediaStore
 import androidx.core.content.FileProvider
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -58,20 +54,12 @@ object ApkInstaller {
         out
     }
 
-    /** Keeps a copy in Downloads/Arin so you can share or reinstall it later. */
+    /**
+     * Keeps a copy in the public Download folder (<app_name>_<YYYYMMDD_HHMMSS>.apk, MediaStore, media-scanned) so you can
+     * install, share or import it later (My Files → Downloads, Virtual Master → Import → Files).
+     */
     private fun saveCopy(context: Context, apk: File) {
-        runCatching {
-            if (Build.VERSION.SDK_INT >= 29) {
-                val values = ContentValues().apply {
-                    put(MediaStore.Downloads.DISPLAY_NAME, apk.name)
-                    put(MediaStore.Downloads.MIME_TYPE, "application/vnd.android.package-archive")
-                    put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/Arin")
-                }
-                context.contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)?.let { uri ->
-                    context.contentResolver.openOutputStream(uri)?.use { o -> apk.inputStream().use { it.copyTo(o) } }
-                }
-            }
-        }
+        DownloadsExport.trySave(context, apk)
     }
 
     /** Opens Android's install screen for [apk]. */

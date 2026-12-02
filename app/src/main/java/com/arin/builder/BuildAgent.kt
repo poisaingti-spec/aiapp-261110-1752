@@ -938,6 +938,9 @@ class BuildAgent(
                 when (val out = LocalBuild.build(ctx, localSlug, appName) { }) {
                     is LocalBuild.Outcome.Ok -> {
                         phoneApk = out.apkPath
+                        // Saved to the public Download folder already (before any install or test): say so first.
+                        step(BuildEvent.Kind.DONE, out.savedLine)
+                        out.savedName?.let { n -> com.arin.terminal.DeviceTest.lastSaved = DownloadsExport.Saved(n, out.size, null, out.apkPath) }
                         if (localOnly) {
                             if (self && repo.owner != LOCAL_OWNER && pendingFiles.isNotEmpty()) {
                                 step(BuildEvent.Kind.STEP, "Saving the changes to Arin's source on GitHub too")
@@ -953,25 +956,36 @@ class BuildAgent(
                             // The APK is handed over only when it passes; if something is off, you're told what to turn on.
                             var phoneTestNote = ""
                             if (req.target == "phone" && context != null) {
-                                val ready = com.arin.terminal.DeviceTest.reminder(context)
-                                if (ready != null) phoneTestNote = ready else {
-                                    step(BuildEvent.Kind.STEP, "Testing it on this phone: it opens and gets tapped around for about a minute — please don't touch the phone")
-                                    val t = com.arin.terminal.DeviceTest.run(context, out.installFile ?: java.io.File(out.apkPath), packageName)
+                                // Where to test it: the Virtual Master VM (found automatically), this phone, GitHub's emulator,
+                                // or no test (it's already in Downloads).
+                                val (choice, found) = com.arin.terminal.TestTarget.choose(context, appName, out.savedName, hasSource = true)
+                                val ready = if (choice == com.arin.terminal.TestTarget.Choice.PHONE) com.arin.terminal.DeviceTest.reminder(context) else null
+                                val manual = out.savedLine + ". " + DownloadsExport.manualInstall(com.arin.terminal.DeviceTest.lastSaved)
+                                if (choice == com.arin.terminal.TestTarget.Choice.GITHUB) phoneTestNote = "You chose GitHub's emulator — say \"build on github\"."
+                                else if (choice == com.arin.terminal.TestTarget.Choice.DOWNLOADS) phoneTestNote = "You chose to skip testing. $manual"
+                                else if (ready != null) phoneTestNote = ready else {
+                                    val where = if (choice == com.arin.terminal.TestTarget.Choice.VIRTUAL) "the Virtual Master VM" else "this phone"
+                                    step(BuildEvent.Kind.STEP, "Testing it on $where: it opens, logcat is watched for 10 seconds, then it gets tapped around for about a minute — please don't touch it")
+                                    val t = com.arin.terminal.TestTarget.runChosen(context, choice, found, out.installFile ?: java.io.File(out.apkPath), packageName)
+                                        ?: com.arin.terminal.DeviceTest.Result(com.arin.terminal.DeviceTest.Kind.ERROR, "no test ran")
                                     when (t.kind) {
                                         com.arin.terminal.DeviceTest.Kind.PASS -> {
-                                            step(BuildEvent.Kind.DONE, "Tested on this phone: it opens, and tapping around didn't crash it")
+                                            step(BuildEvent.Kind.DONE, "Tested on $where: it opens, and tapping around didn't crash it")
                                             ledger("Phone test (open + tap around)", "PASSED")
-                                            return BuildResult(true, "Built and tested on this phone.", phoneApk = out.apkPath, phoneSourceZip = zip,
+                                            return BuildResult(true, "Built and tested on $where. ${out.savedLine}.", phoneApk = out.apkPath, phoneSourceZip = zip,
                                                 phoneInstallPath = out.installFile?.absolutePath,
-                                                testNote = "Tested on this phone: it opens, and tapping around didn't crash it.")
+                                                testNote = "Tested on $where: it opens, and tapping around didn't crash it.")
                                         }
                                         com.arin.terminal.DeviceTest.Kind.CRASH -> {
                                             ledger("Phone test (open + tap around)", "FAILED — ${t.detail.take(150)}")
-                                            return BuildResult(false, "It compiles, but the test on this phone failed: ${t.detail}. Say \"fix it\" and I'll fix it and test again.",
-                                                log = "RUNTIME PROBLEM (the app builds, but fails when it runs on the phone).\n${t.detail}\n${t.log}".take(6_000), phoneSourceZip = zip)
+                                            return BuildResult(false, "It compiles, but the test on $where failed: ${t.detail}. Say \"fix it\" and I'll fix it and test again. ${out.savedLine}.",
+                                                log = "RUNTIME PROBLEM (the app builds, but fails when it runs on the device).\n${t.detail}\n${t.log}".take(6_000), phoneSourceZip = zip)
                                         }
+                                        com.arin.terminal.DeviceTest.Kind.INSTALL_FAILED ->
+                                            phoneTestNote = "Installing on $where failed ${com.arin.terminal.AdbGuard.MAX_TRIES} times, so I stopped (${t.detail.take(150)}). $manual"
                                         com.arin.terminal.DeviceTest.Kind.NEEDS_PAIRING ->
-                                            phoneTestNote = "Arin isn't paired with Wireless debugging yet: open Settings → Developer options → Wireless debugging → Pair device with pairing code, and type the code into Arin's notification. Then tap \"On this phone\" again."
+                                            phoneTestNote = if (choice == com.arin.terminal.TestTarget.Choice.VIRTUAL) "${com.arin.terminal.TestTarget.vmHelp(found)} $manual"
+                                                else "Arin isn't paired with Wireless debugging yet (tried ${com.arin.terminal.AdbGuard.MAX_TRIES} times): open Settings → Developer options → Wireless debugging → Pair device with pairing code, and type the code into Arin's notification. Then tap \"On this phone\" again. $manual"
                                         else -> phoneTestNote = t.detail
                                     }
                                 }
@@ -1605,7 +1619,8 @@ class BuildAgent(
                 "<apk>`, open it with `adb -s 127.0.0.1:$port shell monkey -p $packageName -c android.intent.category.LAUNCHER 1`, wait, " +
                 "check it's still running (`shell pidof $packageName`) and read crashes with `logcat -d -b crash`. Fix any crash and " +
                 "test again. If adb says the phone isn't paired or is unauthorized, skip this test (don't ask the person) — Arin " +
-                "asks them only when it's needed. Afterwards reopen Arin with `shell monkey -p com.arin.app -c android.intent.category.LAUNCHER 1`."
+                "asks them only when it's needed. At most ${com.arin.terminal.AdbGuard.MAX_TRIES} tries for adb connect / pair / " +
+                "install in total: after that stop — Arin has already saved the signed APK to the phone's Download folder. Afterwards reopen Arin with `shell monkey -p com.arin.app -c android.intent.category.LAUNCHER 1`."
         }
 
         suspend fun prepare(): Ws? {

@@ -17,8 +17,20 @@ import java.io.File
 object LocalBuild {
 
     sealed class Outcome {
-        /** Compiled. [apkPath] is a copy in the phone's Download/Arin folder (or app storage). */
-        data class Ok(val apkPath: String, val size: Long, val installFile: File? = null) : Outcome()
+        /**
+         * Compiled. [apkPath] is a copy in the phone's public Download folder named [savedName] (or, when Android
+         * refused that, in app storage, with [savedError] saying why).
+         */
+        data class Ok(
+            val apkPath: String,
+            val size: Long,
+            val installFile: File? = null,
+            val savedName: String? = null,
+            val savedError: String? = null,
+        ) : Outcome() {
+            /** "Saved to Downloads: <name>", or why it couldn't be. */
+            val savedLine get() = savedName?.let { "Saved to Downloads: $it" } ?: "Couldn't save it to Downloads (${savedError.orEmpty()}); it's at $apkPath"
+        }
         /** The code didn't compile; [log] holds the errors. */
         data class Errors(val log: String) : Outcome()
         /** The phone couldn't run the build (memory, download, tools); GitHub builds it instead. */
@@ -139,25 +151,19 @@ object LocalBuild {
         return f.absolutePath
     }
 
-    /** Copies the APK to Download/Arin so it can be installed and shared. */
+    /**
+     * Saves the signed APK to the public Download folder (<app_name>_<YYYYMMDD_HHMMSS>.apk) right away — before any
+     * install or test is tried — and keeps a private copy Android's installer can open.
+     */
     private fun save(context: Context, apk: File, appName: String): Outcome {
         val name = safeName(appName) + "-phone-build.apk"
         // A private copy Android's installer can open (shared through Arin's file provider).
         val installFile = runCatching { File(File(context.cacheDir, "apks").apply { mkdirs() }, name).also { apk.copyTo(it, overwrite = true) } }.getOrNull()
-        if (Build.VERSION.SDK_INT >= 29) {
-            val values = ContentValues().apply {
-                put(MediaStore.Downloads.DISPLAY_NAME, name)
-                put(MediaStore.Downloads.MIME_TYPE, "application/vnd.android.package-archive")
-                put(MediaStore.Downloads.RELATIVE_PATH, "Download/Arin")
-            }
-            val uri = runCatching { context.contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values) }.getOrNull()
-            if (uri != null) {
-                context.contentResolver.openOutputStream(uri)?.use { out -> apk.inputStream().use { it.copyTo(out) } }
-                return Outcome.Ok("/storage/emulated/0/Download/Arin/$name", apk.length(), installFile)
-            }
-        }
+        val saved = DownloadsExport.trySave(context, apk, appName)
+        saved.getOrNull()?.let { return Outcome.Ok(it.path, apk.length(), installFile, it.name) }
+        // Downloads refused it: keep it in Arin's own storage and say why.
         val f = File(context.getExternalFilesDir(null), name)
         apk.copyTo(f, overwrite = true)
-        return Outcome.Ok(f.absolutePath, apk.length(), installFile)
+        return Outcome.Ok(f.absolutePath, apk.length(), installFile, savedError = saved.exceptionOrNull()?.message ?: "unknown reason")
     }
 }
