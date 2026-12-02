@@ -161,27 +161,31 @@ object ApkRebuild {
         if (!Linux.installed(context)) throw RebuildError("The built-in Linux isn't installed yet. Open Settings → Linux and install it first.")
         // The rebuild tools are installed here, the first time, instead of stopping and asking you to do it yourself.
         val rea = File(Linux.rootfs(context), "opt/rea-android")
-        val toolsThere = File(rea, "APKEditor.jar").length() > 0 && File(rea, "uber-apk-signer.jar").length() > 0 &&
+        val toolsThere = File(rea, "apktool.jar").length() > 0 &&
+            File(rea, "APKEditor.jar").length() > 0 &&
+            File(rea, "uber-apk-signer.jar").length() > 0 &&
             File(Linux.rootfs(context), "root/.arin/arin-rebuild.keystore").exists()
         if (!toolsThere) {
             log("Installing the rebuild tools (one time only)…")
-            val i = Linux.installAndroidTools(context, log)
-            val stillMissing = File(rea, "APKEditor.jar").length() <= 0 || File(rea, "uber-apk-signer.jar").length() <= 0
-            if (stillMissing) {
-                throw RebuildError("The rebuild tools didn't finish installing: " +
-                    (i.error ?: i.combined().lines().lastOrNull { it.isNotBlank() }.orEmpty()) +
-                    " (they download from GitHub — check the connection, then tap Resume rebuild).")
-            }
+            Linux.installAndroidTools(context, log)
         }
         // Always the newest helper, so a fix to it reaches phones that already have the tools.
         Linux.writeRebuildHelper(context)
+        val cmd = "bash ${Linux.REBUILD_SIGN_SCRIPT} '${projectLinuxPath.replace("'", "'\\''")}'"
         // No output name is given: the helper names the APK after the app, so two apps never overwrite each other.
-        val r = Linux.run(
-            context,
-            "bash ${Linux.REBUILD_SIGN_SCRIPT} '${projectLinuxPath.replace("'", "'\\''")}'",
-            timeoutMs = 20 * 60_000L,
-            onOutput = log,
-        )
+        var r = Linux.run(context, cmd, timeoutMs = 20 * 60_000L, onOutput = log)
+        if (r.exitCode != 0 || r.error != null) {
+            val combined = r.stderr + "\n" + r.stdout
+            val repairableToolError = Regex(
+                "(?i)(Invalid or corrupt jarfile|NoClassDefFoundError|Exec format error|cannot execute binary|is missing|isn't installed|No aapt2|command not found)"
+            ).containsMatchIn(combined)
+            if (repairableToolError) {
+                log("Detected missing or broken rebuild tool — auto-downloading tools and retrying…")
+                Linux.installAndroidTools(context, log)
+                Linux.writeRebuildHelper(context)
+                r = Linux.run(context, cmd, timeoutMs = 20 * 60_000L, onOutput = log)
+            }
+        }
         if (r.exitCode != 0 || r.error != null) {
             throw RebuildError(r.error ?: cause(r.stderr + "\n" + r.stdout))
         }

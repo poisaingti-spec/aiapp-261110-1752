@@ -58,10 +58,28 @@ object LocalBuild {
     private val codeError = Regex("""(^e: |error:|Unresolved reference|AAPT|resource .* not found|Android resource linking failed|Manifest merger failed|Compilation error)""", RegexOption.IGNORE_CASE)
     private val envError = Regex("""(OutOfMemoryError|Java heap space|Could not resolve|Could not GET|Could not download|UnknownHost|timed out|Connection reset|daemon disappeared|Killed|Bad system call|cannot execute binary|Exec format error|No such file or directory: .*aapt2|SDK location not found|licen[cs]e)""", RegexOption.IGNORE_CASE)
 
+    private val autoRepairError = Regex(
+        "(?i)(Missing build tools|Exec format error|cannot execute binary|No such file or directory: .*aapt2|SDK location not found|licen[cs]e|arin-build:.*not found|No Gradle)"
+    )
+
     /** Runs the build and sorts the result into compiled / code errors / couldn't build here. */
     suspend fun build(context: Context, slug: String, appName: String, onLine: (String) -> Unit): Outcome {
-        val r = Linux.run(context, "arin-build /root/projects/$slug", timeoutMs = 40 * 60_000L) { line ->
-            if (line.startsWith("> Task") || line.startsWith("BUILD")) onLine(line.take(120))
+        val arinBuild = File(Linux.rootfs(context), "usr/local/bin/arin-build")
+        if (!arinBuild.exists()) {
+            onLine("Installing missing Android build tools automatically…")
+            Linux.installAndroidBuild(context, onLine)
+        }
+        var r = Linux.run(context, "arin-build /root/projects/$slug", timeoutMs = 40 * 60_000L) { line ->
+            if (line.startsWith("> Task") || line.startsWith("BUILD") || line.startsWith("Auto-installing") || line.startsWith("Installing Android SDK")) {
+                onLine(line.take(120))
+            }
+        }
+        if (r.exitCode != 0 && r.error == null && autoRepairError.containsMatchIn(r.combined())) {
+            onLine("Build tool issue detected — downloading/repairing build tools and retrying…")
+            Linux.installAndroidBuild(context, onLine)
+            r = Linux.run(context, "arin-build /root/projects/$slug", timeoutMs = 40 * 60_000L) { line ->
+                if (line.startsWith("> Task") || line.startsWith("BUILD")) onLine(line.take(120))
+            }
         }
         val out = r.combined()
         if (r.exitCode == 0) {

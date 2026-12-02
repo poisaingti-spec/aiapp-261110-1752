@@ -196,7 +196,7 @@ object Linux {
     private fun File.readText2() = runCatching { if (exists()) readText().trim() else "" }.getOrDefault("")
     private fun toolkitMarker(context: Context) = File(base(context), "apk-toolkit-ready")
     /** Bumped when the toolkit gains or changes a tool, so an existing install re-runs once to fetch it (now: smali/baksmali 3.0.9). */
-    private const val TOOLKIT_VERSION = "2"
+    private const val TOOLKIT_VERSION = "4"
 
     /** True when the full APK toolkit (jadx, dex2jar, bundletool, apktool, APKEditor, signer, Kotlin, Gradle…) is installed. */
     fun apkToolkitReady(context: Context): Boolean = installed(context) && toolkitMarker(context).readText2() == TOOLKIT_VERSION
@@ -218,7 +218,7 @@ object Linux {
     }
 
     /** Commands that need the Android build tools / APK toolkit. */
-    private val needsTools = Regex("""(?:^|[\s;&|(/])(gradlew?|sdkmanager|avdmanager|aapt2?|d8|r8|apksigner|zipalign|bundletool|arin-build|arin-tools|kotlinc|kotlin|jadx|d2j-[\w-]+|apktool|apkeditor|uber-apk-signer|androguard|rebuild-sign\.sh)\b""")
+    private val needsTools = Regex("""(?:^|[\s;&|(/])(gradlew?|sdkmanager|avdmanager|apkanalyzer|aapt2?|d8|r8|apksigner|zipalign|bundletool|arin-build|arin-tools|arin-verify-apk|arin-gen-icons|arin-doctor|arin-update-tools|kotlinc|kotlin|detekt|ktlint|spotbugs|osv-scanner|proguard|retrace|yq|protoc|xmllint|jadx|vineflower|cfr|smali|baksmali|d2j-[\w-]+|apktool|apkeditor|uber-apk-signer|androguard|rsvg-convert|cwebp|optipng|patchelf|7zz?|zstd|brotli|rebuild-sign\.sh)\b""")
 
     /**
      * ARIN-PROTECTED: apk-toolkit in every tab — before a command that uses a build or APK tool runs, Arin makes sure
@@ -232,22 +232,27 @@ object Linux {
             if (!androidBuildReady(context)) return "The Android build tools didn't finish installing: " +
                 (a.error ?: a.combined().lines().lastOrNull { it.isNotBlank() }.orEmpty())
         }
-        if (!apkToolkitReady(context)) {
-            log("Installing the APK toolkit (jadx, dex2jar, bundletool, apktool…) — first time only…")
+        val stamp = File(rootfs(context), "opt/arin-tools/LAST_UPDATED").readText2().toLongOrNull() ?: 0L
+        val stale = stamp > 0L && (System.currentTimeMillis() / 1000L - stamp) > 14L * 86_400L
+        if (!apkToolkitReady(context) || stale) {
+            log(if (stale) "Updating the app-building & APK toolkit to the newest releases…" else "Installing the APK toolkit (jadx, dex2jar, bundletool, apktool…) — first time only…")
             installApkToolkit(context, log)
         }
         return null
     }
 
     /** Told to the model in every tab: what is installed and how to use it. */
-    const val TOOLS_NOTE = "\n\nAPK TOOLS in Arin's Linux (installed automatically the first time a command uses them; " +
-        "`arin-tools` lists versions, `arin-tools update` updates all to the newest): JDK 21, Gradle (latest) and each " +
-        "project's ./gradlew, Kotlin compiler (kotlinc), Android SDK at /opt/android-sdk (sdkmanager, platforms, " +
-        "build-tools: apksigner, d8, r8; native ARM aapt2/aidl/zipalign — Gradle already uses the ARM aapt2), " +
-        "`arin-build <project dir>` (builds a debug APK, prints ARIN_APK=path), apktool (decode/build), apkeditor " +
-        "(decode/rebuild/merge split APKs), jadx (dex→Java), d2j-dex2jar / d2j-smali / d2j-baksmali, bundletool " +
-        "(.aab→.apks/universal APK), uber-apk-signer, `bash /root/.arin/rebuild-sign.sh <decoded dir|apk> [out.apk]` " +
-        "(rebuild + sign, installable), androguard (Python). Use these instead of installing other copies."
+    const val TOOLS_NOTE = "\n\nALL-IN-ONE APP & APK TOOLS in Arin's Linux (always latest, auto-updated & self-healed; " +
+        "`arin-tools` lists versions, `arin-update-tools` updates SDK+all tools, `arin-doctor` auto-repairs): " +
+        "JDK 21, Gradle (latest) & ./gradlew, Kotlin (kotlinc), Android SDK at /opt/android-sdk (sdkmanager, platforms, " +
+        "build-tools: apksigner, d8, r8, dexdump, apkanalyzer; native ARM aapt2/aidl/zipalign/adb), " +
+        "`arin-build <project dir>` (self-healing Gradle build, auto-installs missing compileSdk/tools, prints ARIN_APK=path), " +
+        "quality & security (detekt, ktlint, spotbugs, osv-scanner, xmllint), data & assets (yq, protoc, zstd, brotli, 7zz, " +
+        "ImageMagick convert, rsvg-convert, cwebp, optipng, Pillow, `arin-gen-icons <img|svg> <res>`), " +
+        "APK engineering (apktool 3.x + Apktool-patched ARM aapt2, apkeditor, bundletool, uber-apk-signer, proguard, retrace, " +
+        "smali/baksmali 3.0.9, jadx, vineflower, cfr, dex2jar, androguard, readelf/patchelf, ripgrep), " +
+        "`bash /root/.arin/rebuild-sign.sh <decoded dir|apk|aab|apks> [out.apk]` (self-healing rebuild + sign), and " +
+        "`arin-verify-apk <apk>` (ZIP/manifest/DEX/16KB ELF/signature check). Use these built-in tools directly."
 
     /** Script (inside Linux) that installs what REA needs to analyse APKs. */
     const val ANDROID_TOOLS_SCRIPT = "/root/.arin/setup-android-tools.sh"

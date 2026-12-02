@@ -42,7 +42,52 @@ need(){
 }
 
 need apktool.jar apktool iBotPeaches/Apktool 'apktool_[0-9.]+\.jar$' https://github.com/iBotPeaches/Apktool/releases/download/v3.0.3/apktool_3.0.3.jar
-printf '#!/bin/sh\nexec java -jar /opt/rea-android/apktool.jar "$@"\n' > /usr/local/bin/apktool
+
+# Best-effort: fetch an Apktool-patched static ARM aapt2 (supports $-prefixed resources like $avd_hide_password__0).
+ARCH=$(uname -m)
+if [ "$ARCH" != "x86_64" ] && ! TZ= /opt/rea-android/aapt2-apktool version >/dev/null 2>&1; then
+  case "$ARCH" in
+    aarch64|arm64) ABI=arm64-v8a ;;
+    armv7*|armv8l|armhf|arm) ABI=armeabi-v7a ;;
+    *) ABI="" ;;
+  esac
+  if [ -n "$ABI" ]; then
+    if curl -fL --retry 2 --connect-timeout 10 -sS -o /opt/rea-android/aapt2-apktool.part \
+         "https://raw.githubusercontent.com/anirudhmalik/apktool-android/main/brut.apktool/apktool-android/src/main/jniLibs/$ABI/libaapt2.so" 2>/dev/null; then
+      chmod +x /opt/rea-android/aapt2-apktool.part
+      if TZ= /opt/rea-android/aapt2-apktool.part version >/dev/null 2>&1; then
+        mv -f /opt/rea-android/aapt2-apktool.part /opt/rea-android/aapt2-apktool
+      else
+        rm -f /opt/rea-android/aapt2-apktool.part
+      fi
+    fi
+  fi
+fi
+
+# Smart apktool wrapper: on ARM phones, `apktool b` automatically uses the Apktool-patched native aapt2 with TZ=.
+cat > /usr/local/bin/apktool <<'WRAP'
+#!/bin/sh
+if [ "$(uname -m)" != "x86_64" ]; then
+  case "$1" in
+    b|build)
+      has_aapt=0
+      for arg in "$@"; do
+        case "$arg" in --aapt|-a|--aapt=*) has_aapt=1 ;; esac
+      done
+      if [ "$has_aapt" = 0 ]; then
+        for cand in /opt/rea-android/aapt2-apktool /opt/android-sdk/arin/aapt2; do
+          if [ -x "$cand" ] && TZ= "$cand" version >/dev/null 2>&1; then
+            sub="$1"; shift
+            exec env TZ= java -jar /opt/rea-android/apktool.jar "$sub" --aapt "$cand" "$@"
+          fi
+        done
+      fi
+      exec env TZ= java -jar /opt/rea-android/apktool.jar "$@"
+      ;;
+  esac
+fi
+exec java -jar /opt/rea-android/apktool.jar "$@"
+WRAP
 chmod +x /usr/local/bin/apktool
 
 # APKEditor: pure-Java decompile/rebuild, so rebuilding works on arm64 without aapt2.
