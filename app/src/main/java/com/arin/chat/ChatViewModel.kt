@@ -4897,6 +4897,8 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         ArinApp.scope.launch {
             val r = withContext(Dispatchers.IO) { runCatching { com.arin.builder.DownloadsExport.save(app, apk, fileName = apk.name) } }
             r.getOrNull()?.let { com.arin.builder.DownloadsExport.record(app, apk, it); com.arin.terminal.DeviceTest.lastSaved = it }
+            // Saved: the updated APK is kept ONLY in the Download folder — Arin's own staged copies of this task go.
+            if (r.isSuccess) withContext(Dispatchers.IO) { run.stagedApks.forEach { runCatching { it.delete() } } }
             val text = r.getOrNull()?.let { s ->
                 "✅ **Task finished — saved the updated APK to your Download folder as ${s.name}**\n\n`${s.path}`\n\n" +
                     "Open My Files → Downloads → **${s.name}** to install it, or tap **📲 Install APK** on its card." +
@@ -5055,6 +5057,8 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         // Exactly the name the chat shows for it.
         val save = withContext(Dispatchers.IO) { runCatching { com.arin.builder.DownloadsExport.save(app, staged, fileName = staged.name) } }
         save.getOrNull()?.let { com.arin.builder.DownloadsExport.record(app, staged, it); com.arin.terminal.DeviceTest.lastSaved = it }
+        // Saved: kept ONLY in the Download folder — Arin's own copies go.
+        if (save.isSuccess) withContext(Dispatchers.IO) { runCatching { staged.delete() }; runCatching { apk.delete() } }
         val where = save.getOrNull()?.let { "📦 **Saved to Downloads: ${it.name}** (${it.path})" }
             ?: "⚠️ **Couldn't save it to Downloads:** ${save.exceptionOrNull()?.let { it.message ?: it.javaClass.simpleName }.orEmpty()}. " +
                 "It is NOT in your Download folder — tap **Save to Phone (Downloads)** below to try again."

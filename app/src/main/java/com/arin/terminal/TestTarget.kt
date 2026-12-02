@@ -173,13 +173,21 @@ object TestTarget {
      * The APK card's "Test in Virtual Master": finds the VM, installs [apk] there, opens it, watches logcat for 10
      * seconds and taps around. Runs in the app's scope (keeps going when the chat scrolls or closes).
      */
-    fun testInVirtualMaster(c: Context, apk: java.io.File) {
-        val key = apk.absolutePath
+    fun testInVirtualMaster(c: Context, card: java.io.File, saved: android.net.Uri? = null) {
+        val key = card.absolutePath
         if (vmTests[key]?.running == true) return
         vmTests[key] = VmTest(true, "Looking for the Virtual Master VM…")
         com.arin.ArinApp.scope.launch(kotlinx.coroutines.Dispatchers.IO) {
+            // The APK only lives in Downloads now: a temporary copy for adb, removed after the test.
+            val temp = if (card.isFile || saved == null) null else runCatching {
+                java.io.File(java.io.File(c.cacheDir, "vm-test").apply { mkdirs() }, card.name).also { f ->
+                    c.contentResolver.openInputStream(saved)?.use { i -> f.outputStream().use { i.copyTo(it) } }
+                }
+            }.getOrNull()
+            val apk = temp ?: card
             val text = runCatching {
-                val pkg = c.packageManager.getPackageArchiveInfo(key, 0)?.packageName
+                if (!apk.isFile) return@runCatching "Couldn't read the APK to test it."
+                val pkg = c.packageManager.getPackageArchiveInfo(apk.absolutePath, 0)?.packageName
                     ?: return@runCatching "Couldn't read the app's package name from the APK."
                 val d = detect(c)
                 val vm = d.virtualDevice ?: return@runCatching "ℹ️ ${vmHelp(d)}"
@@ -192,6 +200,7 @@ object TestTarget {
                     DeviceTest.Kind.NOT_READY, DeviceTest.Kind.ERROR -> "ℹ️ Couldn't test it: ${r.detail.take(200)}"
                 }
             }.getOrElse { "ℹ️ Couldn't test it: ${it.message}" }
+            temp?.delete()
             vmTests[key] = VmTest(false, text)
         }
     }

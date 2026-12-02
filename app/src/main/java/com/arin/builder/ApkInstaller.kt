@@ -74,6 +74,22 @@ object ApkInstaller {
         context.startActivity(intent)
     }
 
+    /** Opens Android's install screen for an APK saved in the Download folder (its MediaStore address). */
+    fun install(context: Context, uri: android.net.Uri) {
+        context.startActivity(Intent(Intent.ACTION_VIEW)
+            .setDataAndType(uri, "application/vnd.android.package-archive")
+            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK))
+    }
+
+    /** Shares an APK saved in the Download folder (its MediaStore address). */
+    fun share(context: Context, uri: android.net.Uri) {
+        val intent = Intent(Intent.ACTION_SEND)
+            .setType("application/vnd.android.package-archive")
+            .putExtra(Intent.EXTRA_STREAM, uri)
+            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        context.startActivity(Intent.createChooser(intent, "Share APK").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+    }
+
     /** Share the APK to another app (WhatsApp, Drive, a file manager…), so the owner can send it or save it anywhere. */
     fun share(context: Context, apk: File) {
         val uri = FileProvider.getUriForFile(context, context.packageName + ".files", apk)

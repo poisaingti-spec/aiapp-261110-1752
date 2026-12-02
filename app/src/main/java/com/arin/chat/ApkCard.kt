@@ -38,12 +38,14 @@ fun ApkCard(path: String) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val apk = remember(path) { java.io.File(path) }
-    val exists = remember(path) { apk.isFile && apk.length() > 0 }
+    val onPhone = remember(path) { apk.isFile && apk.length() > 0 }
     /** Staged (Ask web on, attached APK): Install comes only after it's saved to Downloads. */
     val staged = remember(path) { path.contains("/" + ChatViewModel.STAGED_APKS + "/") }
     // Re-read when any save is recorded (e.g. Arin saves the APK once the whole task is finished).
     val version = DownloadsExport.recordedVersion
     var saved by remember(path, version) { mutableStateOf(DownloadsExport.recorded(context, apk) ?: DownloadsExport.savedCopy(apk)) }
+    /** The APK can be used: Arin's working copy, or (Ask web on, once saved) only the copy in the Download folder. */
+    val exists = onPhone || saved?.uri != null
     var saving by remember(path) { mutableStateOf(false) }
     var error by remember(path) { mutableStateOf<String?>(null) }
     val test = com.arin.terminal.TestTarget.vmTests[path]
@@ -56,7 +58,7 @@ fun ApkCard(path: String) {
         modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
     ) {
         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("📦 " + if (exists) DownloadsExport.describe(apk) else apk.name, style = MaterialTheme.typography.titleSmall)
+            Text("📦 " + if (onPhone) DownloadsExport.describe(apk) else (saved?.name ?: apk.name), style = MaterialTheme.typography.titleSmall)
             val s = saved
             if (s == null) {
                 Text(
@@ -68,7 +70,7 @@ fun ApkCard(path: String) {
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 Button(
-                    enabled = exists && !saving,
+                    enabled = onPhone && !saving,
                     modifier = Modifier.fillMaxWidth(),
                     onClick = {
                         saving = true; error = null
@@ -89,7 +91,7 @@ fun ApkCard(path: String) {
                     if (saving) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
                     else Text("💾 Save to Phone (Downloads)")
                 }
-                if (!staged && exists) OutlinedButton(modifier = Modifier.fillMaxWidth(), onClick = {
+                if (!staged && onPhone) OutlinedButton(modifier = Modifier.fillMaxWidth(), onClick = {
                     runCatching { ApkInstaller.install(context, apk) }
                 }) { Text("📲 Install APK") }
             } else {
@@ -97,11 +99,14 @@ fun ApkCard(path: String) {
                 Text("✅ Saved to Downloads: ${s.name}", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.primary)
                 Text(s.path, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Button(modifier = Modifier.fillMaxWidth(), onClick = {
-                    if (apk.exists()) runCatching { ApkInstaller.install(context, apk) } else gone()
+                    val u = s.uri
+                    if (apk.exists()) runCatching { ApkInstaller.install(context, apk) }
+                    else if (u != null) runCatching { ApkInstaller.install(context, u) }.onFailure { gone() }
+                    else gone()
                 }) { Text("📲 Install APK") }
                 // Always there: saves another copy (with a new time in its name).
-                OutlinedButton(
-                    enabled = exists && !saving,
+                if (onPhone) OutlinedButton(
+                    enabled = !saving,
                     modifier = Modifier.fillMaxWidth(),
                     onClick = {
                         saving = true; error = null
@@ -122,9 +127,14 @@ fun ApkCard(path: String) {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                 OutlinedButton(
                     enabled = exists && test?.running != true,
-                    onClick = { com.arin.terminal.TestTarget.testInVirtualMaster(context.applicationContext, apk) },
+                    onClick = { com.arin.terminal.TestTarget.testInVirtualMaster(context.applicationContext, apk, saved?.uri) },
                 ) { Text(if (test?.running == true) "Testing…" else "🧪 Test in Virtual Master") }
-                TextButton(onClick = { if (apk.exists()) runCatching { ApkInstaller.share(context, apk) } else gone() }) { Text("Share") }
+                TextButton(onClick = {
+                    val u = saved?.uri
+                    if (apk.exists()) runCatching { ApkInstaller.share(context, apk) }
+                    else if (u != null) runCatching { ApkInstaller.share(context, u) }.onFailure { gone() }
+                    else gone()
+                }) { Text("Share") }
             }
             test?.let { Text(it.text, style = MaterialTheme.typography.bodySmall) }
         }
