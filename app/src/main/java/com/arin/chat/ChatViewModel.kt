@@ -3407,8 +3407,8 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
             // An attached APK being changed: apply the site's code into the unpacked APK, rebuild and sign; the owner saves it from the card.
             append("\n\nIf this is a change to an attached APK (not app source code, which Build mode builds on GitHub): apply " +
                 "each block into the decoded folder (copy the saved block files into place, or edit), then rebuild and sign it " +
-                "with bash ${com.arin.terminal.Linux.REBUILD_SIGN_SCRIPT} <decoded folder>. Arin keeps the signed APK inside " +
-                "the app and shows it on a card with a Save to Phone (Downloads) button — don't copy it anywhere yourself.")
+                "with bash ${com.arin.terminal.Linux.REBUILD_SIGN_SCRIPT} <decoded folder>. Arin saves the signed APK to the " +
+                "phone's Download folder by itself and shows it on a card — don't copy it anywhere yourself.")
         }
         return reply to step
     }
@@ -4013,7 +4013,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                                 !askToRun(label, tool = true, fromChat = run.chat) -> com.arin.data.CommandRun(label, "The person chose not to allow this tool call.", null, ran = false, kind = "tool")
                                 else -> {
                                     run.status = "Using $name"
-                                    val r = com.arin.mcp.Mcp.call(app, name, args, activeNames)
+                                    val r = callTool(run, name, args, activeNames)
                                     run.status = null
                                     com.arin.data.CommandRun(label, shorten(r.text), if (r.isError) 1 else 0, kind = "tool")
                                 }
@@ -4788,9 +4788,8 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                     .mapNotNull { com.arin.terminal.AdbGuard.hostFile(app, it, r.cwd ?: wd) }
                     .ifEmpty { listOfNotNull(com.arin.terminal.AdbGuard.newestApk(app)) }
             }
-            // Ask web on and an attached APK rebuilt / re-signed: staged for its card (Save to Phone (Downloads)), not saved.
-            note += if (askWeb && com.arin.terminal.AdbGuard.repacks(cmd)) stageApks(run, made).joinToString("") { stagedLine(it) }
-            else saveApks(run, made).joinToString("") { "\n${it.line}" } + run.preSavedNote.also { run.preSavedNote = "" }
+            // Saved to the Download folder at once (Ask web on or off); its card shows the saved name and Install APK.
+            note += saveApks(run, made).joinToString("") { "\n${it.line}" } + run.preSavedNote.also { run.preSavedNote = "" }
         }
         if (run.adb.record(cmd, r.exitCode, r.combined())) {
             if (askWeb && run.stagedApks.isNotEmpty() && run.savedApks.isEmpty()) return note +
@@ -4852,6 +4851,28 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
             run.saveErrors.joinToString("") { "\n\n⚠️ **Couldn't save to Downloads** — $it. It is NOT in your Download folder; tap **Save to Phone (Downloads)** below to try again." } +
             run.stagedApks.filter { !shown.contains(it.name) }
                 .joinToString("") { "\n\n📦 **Built and signed: ${com.arin.builder.DownloadsExport.describe(it)}** — tap **Save to Phone (Downloads)** below to keep it." }
+
+    /**
+     * Calls an MCP tool (REA among them). When the call built or signed an APK (REA's rebuild tools), that APK is found —
+     * the APK path it reported, else (for a build / sign / pack tool) the newest APK made in the last minute — and saved
+     * to the Download folder at once, exactly like an APK built with a terminal command.
+     */
+    private suspend fun callTool(run: Run, name: String, args: kotlinx.serialization.json.JsonObject, allowed: Set<String>): com.arin.mcp.McpResult {
+        val app = getApplication<Application>()
+        val started = System.currentTimeMillis()
+        val r = com.arin.mcp.Mcp.call(app, name, args, allowed)
+        if (r.isError) return r
+        val made = withContext(Dispatchers.IO) {
+            val fresh = { f: java.io.File -> f.isFile && f.length() > 0 && f.lastModified() >= started - 5_000 }
+            com.arin.terminal.AdbGuard.printedApks(r.text).reversed()
+                .mapNotNull { com.arin.terminal.AdbGuard.hostFile(app, it, null) }
+                .firstOrNull(fresh)
+                ?: (if (Regex("(?i)build|sign|pack|compile|repack|rebuild|apk|align|patch").containsMatchIn(name))
+                    com.arin.terminal.AdbGuard.newestApk(app, System.currentTimeMillis() - started + 60_000)?.takeIf(fresh) else null)
+        } ?: return r
+        val note = saveApks(run, listOf(made)).joinToString("") { "\n${it.line}" } + run.preSavedNote.also { run.preSavedNote = "" }
+        return r.copy(text = r.text + note)
+    }
 
     /** The APKs an install command [cmd] (run in [workDir]) names, saved to Downloads before it runs. */
     private suspend fun saveApksBeforeInstall(run: Run, cmd: String, workDir: String?): List<com.arin.builder.DownloadsExport.Saved> {
@@ -4995,14 +5016,19 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
             val f = java.io.File(stagingDir(), apk.name).also { apk.copyTo(it, overwrite = true) }
             f.takeIf { it.length() > 0 && runCatching { java.util.zip.ZipFile(it).use { z -> z.getEntry("AndroidManifest.xml") != null } }.getOrDefault(false) }
         } ?: throw com.arin.builder.ApkRebuild.RebuildError("The rebuilt APK is empty or isn't a valid APK (${apk.name}).")
+        // Saved to the Download folder automatically (the owner's choice, 2026-12-02); a refusal is shown exactly.
+        val save = withContext(Dispatchers.IO) { com.arin.builder.DownloadsExport.trySave(app, staged) }
+        save.getOrNull()?.let { com.arin.builder.DownloadsExport.record(app, staged, it); com.arin.terminal.DeviceTest.lastSaved = it }
+        val where = save.getOrNull()?.let { "📦 **Saved to Downloads: ${it.name}** (${it.path})" }
+            ?: "⚠️ **Couldn't save it to Downloads:** ${save.exceptionOrNull()?.let { it.message ?: it.javaClass.simpleName }.orEmpty()}. " +
+                "It is NOT in your Download folder — tap **Save to Phone (Downloads)** below to try again."
         postToBuildChat(chat, Message(fromUser = false, apkPath = staged.absolutePath,
-            text = "✅ **Rebuilt and signed: ${com.arin.builder.DownloadsExport.describe(staged)}**\n\n" +
-                "**Summary — what I did:** Packed your edited app back into an APK, aligned it, signed it and checked the " +
-                "signature. It's kept inside Arin for now — nothing was saved to your Download folder yet." +
-                "\n\n**What to do next:** Tap **💾 Save to Phone (Downloads)** below to save it, then **📲 Install APK**. " +
-                "Or tap **🧪 Test in Virtual Master** to try it there first. It's signed with Arin's key, so if another " +
-                "copy of this app is installed, uninstall that one first."), null, "")
-        notice = "Rebuilt ${staged.name}. Tap Save to Phone (Downloads) in the chat to keep it."
+            text = "✅ **Rebuilt and signed: ${com.arin.builder.DownloadsExport.describe(staged)}**\n\n$where\n\n" +
+                "**Summary — what I did:** Packed your edited app back into an APK, aligned it, signed it, checked the " +
+                "signature and saved it to your Download folder." +
+                "\n\n**What to do next:** Tap **📲 Install APK** below, or **🧪 Test in Virtual Master** to try it there first. " +
+                "It's signed with Arin's key, so if another copy of this app is installed, uninstall that one first."), null, "")
+        notice = save.getOrNull()?.line ?: "Rebuilt ${staged.name}, but couldn't save it to Downloads."
     }
 
     /** REA is switched on in the open chat but isn't installed/connected: the chat shows an Install REA bar. */
