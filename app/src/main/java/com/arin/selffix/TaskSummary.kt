@@ -26,11 +26,10 @@ object TaskSummary {
         "• Built from SOURCE CODE by Build mode (<build>): tested on GitHub's Android emulator. GitHub is ONLY for building from " +
         "source — nothing else goes to GitHub.\n" +
         "• An APK updated or rebuilt from an ATTACHED APK (REA/rebuild — there is no source code, so it CANNOT be built on " +
-        "GitHub): checked on THIS PHONE, never on GitHub, by whatever method is available. First choice: install and open it on " +
-        "the phone over Wireless debugging and check it doesn't crash (the owner turns on Developer options + Wireless " +
-        "debugging). If that can't run, fall back to the static check the rebuild already does — zip-aligned and " +
-        "signature-verified, i.e. a valid installable APK — and tell the owner it wasn't run, and that turning on Developer " +
-        "options lets Arin run it too. Do NOT offer to build a REA/rebuilt APK on GitHub.\n"
+        "GitHub): NO emulator or device test (the owner's order, 2026-12-02). The check is the one the rebuild already does — " +
+        "zip-aligned, signed and signature-verified, i.e. a valid installable APK — and then the modified APK goes straight to " +
+        "the owner (Arin saves it to the phone's Download folder). Do NOT install it with adb, on the phone or an emulator, to " +
+        "test it, and do NOT offer to build a REA/rebuilt APK on GitHub. Emulator tests happen ONLY on GitHub, for source builds.\n"
 
     /** ARIN-PROTECTED: whole-problem-consultation — how every model works through problems (owner's rule). */
     const val ENGINEERING = "OWNER'S STRICT RULE — ENGINEERING (only the owner can change it): make every reasonable effort to " +

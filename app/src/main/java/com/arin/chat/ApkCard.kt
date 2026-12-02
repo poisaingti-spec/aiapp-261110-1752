@@ -31,7 +31,7 @@ import kotlinx.coroutines.launch
  * The card under every signed APK in the chat. It always has "Save to Phone (Downloads)" and, once a copy is in Downloads
  * (saved automatically or by the button), shows that copy's exact file name and path with a one-tap "Install APK".
  * Ask web on, an attached APK rebuilt: it's only staged in Arin until the button is tapped (Install appears after saving).
- * "Test in Virtual Master" tests the APK on the Virtual Master VM (when it's running and reachable by adb).
+ * No emulator or device test here (owner's order, 2026-12-02): emulator tests are only on GitHub, for source builds.
  */
 @Composable
 fun ApkCard(path: String) {
@@ -48,7 +48,6 @@ fun ApkCard(path: String) {
     val exists = onPhone || saved?.uri != null
     var saving by remember(path) { mutableStateOf(false) }
     var error by remember(path) { mutableStateOf<String?>(null) }
-    val test = com.arin.terminal.TestTarget.vmTests[path]
     fun gone() = android.widget.Toast.makeText(context,
         "That APK was cleaned up — rebuild it to get a fresh copy.", android.widget.Toast.LENGTH_LONG).show()
 
@@ -125,10 +124,6 @@ fun ApkCard(path: String) {
             }
             error?.let { Text("⚠️ $it", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error) }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                OutlinedButton(
-                    enabled = exists && test?.running != true,
-                    onClick = { com.arin.terminal.TestTarget.testInVirtualMaster(context.applicationContext, apk, saved?.uri) },
-                ) { Text(if (test?.running == true) "Testing…" else "🧪 Test in Virtual Master") }
                 TextButton(onClick = {
                     val u = saved?.uri
                     if (apk.exists()) runCatching { ApkInstaller.share(context, apk) }
@@ -136,7 +131,6 @@ fun ApkCard(path: String) {
                     else gone()
                 }) { Text("Share") }
             }
-            test?.let { Text(it.text, style = MaterialTheme.typography.bodySmall) }
         }
     }
 }

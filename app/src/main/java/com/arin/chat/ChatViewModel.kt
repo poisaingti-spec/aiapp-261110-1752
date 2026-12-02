@@ -5005,54 +5005,20 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                 val savedLine = saved?.let { "📦 **${it.line}**" }
                     ?: "⚠️ **Couldn't save it to Downloads:** ${savedResult.exceptionOrNull()?.let { it.message ?: it.javaClass.simpleName }.orEmpty()}. " +
                         "It is NOT in your Download folder — tap **Save to Phone (Downloads)** below to try again."
-                // ARIN-PROTECTED: test-before-handover — a rebuilt APK is tested on THIS PHONE (Wireless debugging), not GitHub;
-                // GitHub's emulator is only for Build mode (source). Needs Developer options + Wireless debugging on.
+                // ARIN-PROTECTED: test-before-handover — a rebuilt APK is checked by the rebuild itself (zip-aligned, signed,
+                // signature-verified) and handed over at once: no emulator or device test (owner's order, 2026-12-02);
+                // GitHub's emulator is only for Build mode (source).
                 // ARIN-PROTECTED: task-summary in every tab — the rebuild ends with what was done, in plain English.
                 postToBuildChat(chat, Message(fromUser = false, apkPath = shareable.absolutePath,
                     text = "✅ **Rebuilt ${apk.name}.**\n\n$savedLine\n\n**Summary — what I did:** Took your edited, " +
-                    "unpacked app, packed it back into an APK, signed it so Android accepts it, and saved it to your Download folder. " +
-                    "Next I ask where to test it (result below)." +
+                    "unpacked app, packed it back into an APK, signed it so Android accepts it (zip-aligned and signature-verified), " +
+                    "and saved it to your Download folder." +
                     "\n\n**What to do next:** Tap **Install** below (or **Share** to save or send it). It's signed with Arin's key, so if " +
                     "another copy of this app is installed, uninstall that one first."), null, "")
-                // The result (with its Install / Share buttons) is in the chat FIRST, so a slow or failing test can never
-                // hold back or lose a finished APK; the test result follows as its own message, then the installer opens.
-                val pkg = runCatching { app.packageManager.getPackageArchiveInfo(shareable.absolutePath, 0)?.packageName }.getOrNull().orEmpty()
-                notice = "Rebuilt ${apk.name}. Choose where to test it…"
-                // Where to test: Virtual Master VM (found automatically), this phone, GitHub (needs source), or Downloads only.
-                val appLabel = saved?.name?.substringBeforeLast('_')?.substringBeforeLast('_') ?: apk.nameWithoutExtension
-                val (choice, found) = com.arin.terminal.TestTarget.choose(app, appLabel, saved?.name, hasSource = false)
-                // Fallback when the device can't run it: the rebuild already zip-aligned and signature-verified the APK,
-                // so report that static check instead — it's still a valid, installable APK.
-                val staticChecked = "Checked another way: it's built, zip-aligned and signature-verified, so it's a valid, installable APK (just not run)."
-                val manual = (saved?.let { "It's saved in Downloads as ${it.name}. " } ?: "") + com.arin.builder.DownloadsExport.manualInstall(saved)
-                val where = if (choice == com.arin.terminal.TestTarget.Choice.VIRTUAL) "the Virtual Master VM" else "your phone"
-                if (choice == com.arin.terminal.TestTarget.Choice.VIRTUAL || choice == com.arin.terminal.TestTarget.Choice.PHONE) notice = "Testing it on $where…"
-                val test = when {
-                    choice != com.arin.terminal.TestTarget.Choice.VIRTUAL && choice != com.arin.terminal.TestTarget.Choice.PHONE -> null
-                    pkg.isBlank() -> com.arin.terminal.DeviceTest.Result(com.arin.terminal.DeviceTest.Kind.ERROR, "couldn't read the app's package name")
-                    else -> runCatching { com.arin.terminal.TestTarget.runChosen(app, choice, found, shareable, pkg) }
-                        .getOrElse { com.arin.terminal.DeviceTest.Result(com.arin.terminal.DeviceTest.Kind.ERROR, it.message ?: "test failed") }
-                }
-                val testNote = when {
-                    choice == com.arin.terminal.TestTarget.Choice.DOWNLOADS -> "⏭️ Skipped testing, as you chose. $manual"
-                    choice == com.arin.terminal.TestTarget.Choice.GITHUB -> "ℹ️ GitHub's emulator needs the app's source code, and a repacked APK has none. $staticChecked $manual"
-                    test == null -> "ℹ️ Not tested. $staticChecked"
-                    else -> when (test.kind) {
-                        com.arin.terminal.DeviceTest.Kind.PASS -> "✅ Tested on $where: it installed, opened, logcat showed no crash for 10 seconds, and tapping around didn't crash it."
-                        com.arin.terminal.DeviceTest.Kind.CRASH -> "⚠️ On $where it opened but **crashed**: ${test.detail.take(200)} You can still install it above, but it may not run."
-                        com.arin.terminal.DeviceTest.Kind.INSTALL_FAILED, com.arin.terminal.DeviceTest.Kind.NEEDS_PAIRING ->
-                            "🛑 Stopped after ${com.arin.terminal.AdbGuard.MAX_TRIES} tries on $where (${test.detail.take(160)}) — no more retries. $manual"
-                        com.arin.terminal.DeviceTest.Kind.NOT_READY ->
-                            "ℹ️ Not run on $where yet: ${test.detail.take(300)} $staticChecked"
-                        com.arin.terminal.DeviceTest.Kind.ERROR -> "ℹ️ Couldn't run it on $where (${test.detail.take(160)}). $staticChecked $manual"
-                    }
-                }
-                postToBuildChat(chat, Message(fromUser = false, text = "**Test of ${apk.name}:** $testNote"), null, "")
-                // "Only save to Downloads" means just that: no installer pops up (Install is still in the chat).
-                if (choice != com.arin.terminal.TestTarget.Choice.DOWNLOADS) {
-                    val opened = runCatching { com.arin.builder.ApkInstaller.install(app, shareable) }
-                    opened.exceptionOrNull()?.let { notice = "Rebuilt. Tap Install in the chat." }
-                } else notice = saved?.line ?: "Rebuilt. Tap Install in the chat."
+                // No emulator or device test for an attached APK (the owner's order, 2026-12-02 — emulator tests are only on
+                // GitHub, for source builds): the modified APK is handed over at once and the installer opens.
+                val opened = runCatching { com.arin.builder.ApkInstaller.install(app, shareable) }
+                opened.exceptionOrNull()?.let { notice = "Rebuilt. Tap Install in the chat." }
             } catch (e: CancellationException) {
                 // ARIN-PROTECTED: task-summary in every tab — even when YOU stop it, always say what happened, never stop silently.
                 refreshRebuildState()
@@ -5095,7 +5061,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
             text = "✅ **Rebuilt and signed: ${com.arin.builder.DownloadsExport.describe(staged)}**\n\n$where\n\n" +
                 "**Summary — what I did:** Packed your edited app back into an APK, aligned it, signed it, checked the " +
                 "signature and saved it to your Download folder." +
-                "\n\n**What to do next:** Tap **📲 Install APK** below, or **🧪 Test in Virtual Master** to try it there first. " +
+                "\n\n**What to do next:** Tap **📲 Install APK** below. " +
                 "It's signed with Arin's key, so if another copy of this app is installed, uninstall that one first."), null, "")
         notice = save.getOrNull()?.line ?: "Rebuilt ${staged.name}, but couldn't save it to Downloads."
     }
