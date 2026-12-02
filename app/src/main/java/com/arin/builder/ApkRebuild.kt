@@ -42,14 +42,17 @@ object ApkRebuild {
     // resuming re-runs only the rebuild+sign step — the slow decode and all edits are never lost or redone.
 
     @Serializable
-    private data class RebuildState(val projectPath: String, val stage: String) // stage: "running" | "done"
+    // stage: "running" (in progress) | "interrupted" (was running when the app was killed — crash/battery — and reported once) | "done"
+    private data class RebuildState(val projectPath: String, val stage: String, val chat: String = "")
 
     private val json = Json { ignoreUnknownKeys = true }
     private fun stateFile(context: Context) = File(context.filesDir, "rebuild-state.json")
+    private fun read(context: Context): RebuildState? = stateFile(context).takeIf { it.exists() }
+        ?.let { f -> runCatching { json.decodeFromString<RebuildState>(f.readText()) }.getOrNull() }
 
     /** Marks a rebuild of [projectPath] as in progress, so it can be resumed if interrupted. */
-    fun markRunning(context: Context, projectPath: String) {
-        runCatching { stateFile(context).writeText(json.encodeToString(RebuildState(projectPath, "running"))) }
+    fun markRunning(context: Context, projectPath: String, chat: String = "") {
+        runCatching { stateFile(context).writeText(json.encodeToString(RebuildState(projectPath, "running", chat))) }
     }
 
     /** Clears the saved rebuild state (after a successful install). */
@@ -62,12 +65,22 @@ object ApkRebuild {
      * path so the UI can offer "Resume rebuild"; otherwise null.
      */
     fun resumable(context: Context): String? {
-        val f = stateFile(context)
-        if (!f.exists()) return null
-        val s = runCatching { json.decodeFromString<RebuildState>(f.readText()) }.getOrNull() ?: return null
-        if (s.stage != "running") return null
+        val s = read(context) ?: return null
+        if (s.stage != "running" && s.stage != "interrupted") return null
         val dir = File(Linux.rootfs(context), s.projectPath.removePrefix("/"))
         return if (dir.exists()) s.projectPath else null
+    }
+
+    /**
+     * On startup: if a rebuild was still marked "running" (so the app was killed mid-rebuild — a crash or battery death,
+     * which runs no catch block), returns its chat id so a summary can be posted there, and flips the state to
+     * "interrupted" so it's reported only once. The rebuild stays resumable. Returns null if nothing was interrupted.
+     */
+    fun takeInterrupted(context: Context): String? {
+        val s = read(context) ?: return null
+        if (s.stage != "running") return null
+        runCatching { stateFile(context).writeText(json.encodeToString(s.copy(stage = "interrupted"))) }
+        return s.chat
     }
 
     class RebuildError(message: String) : Exception(message)

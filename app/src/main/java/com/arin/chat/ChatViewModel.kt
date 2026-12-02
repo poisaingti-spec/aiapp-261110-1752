@@ -1998,6 +1998,27 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
     init {
         // When a build ends, post the result in this chat with real download links.
         com.arin.builder.BuildRunner.onFinished = { result, project, session -> postBuildResult(result, project, session) }
+        // ARIN-PROTECTED: task-summary in every tab — on startup, if a rebuild was killed mid-run (a crash or battery death,
+        // which runs no catch block), tell its chat what happened and that it can resume from where it stopped.
+        com.arin.ArinApp.scope.launch {
+            val chat = runCatching { com.arin.builder.ApkRebuild.takeInterrupted(getApplication()) }.getOrNull()
+            if (!chat.isNullOrBlank()) postToBuildChat(chat, Message(fromUser = false, text =
+                "⚠️ **The rebuild was interrupted** — the app closed or your phone restarted before it finished.\n\n" +
+                "**Summary — what I did:** Your decoded app and all your edits are saved; nothing was lost.\n\n" +
+                "**What to do next:** Say **resume** (or tap Resume rebuild) to carry on from where it stopped — it won't start over."), null, "")
+            // Same for a source build killed mid-run: tell its chat, and it resumes from its last checkpoint.
+            val crashed = runCatching { com.arin.builder.BuildRunner.crashedSessions(getApplication()) }.getOrDefault(emptyList())
+            if (crashed.isNotEmpty()) {
+                val links = buildLinks().all // chat -> build session id
+                crashed.forEach { sid ->
+                    val c = links.entries.firstOrNull { it.value == sid }?.key ?: return@forEach
+                    postToBuildChat(c, Message(fromUser = false, text =
+                        "⚠️ **The build was interrupted** — the app closed or your phone restarted before it finished.\n\n" +
+                        "**Summary — what I did:** Everything built so far is saved at its last checkpoint; nothing was lost.\n\n" +
+                        "**What to do next:** Say **resume** (or tap Resume) to carry on from where it stopped — it won't start over."), null, "")
+                }
+            }
+        }
     }
 
     // ---------------- Builds started from chat stay in chat ----------------
@@ -2183,7 +2204,11 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         com.arin.builder.BuildService.stop(app, sid)
         follows.remove(sid)?.let { f ->
             f.job?.cancel()
-            replaceBuildMessage(f, buildProgressText("Build", done = true, session) + "\n\n⏹ **Stopped.** Everything built so far is saved — tap Resume to carry on.", save = true)
+            // ARIN-PROTECTED: task-summary in every tab — a stopped build still ends with a plain-English summary, never silently.
+            replaceBuildMessage(f, buildProgressText("Build", done = true, session) +
+                "\n\n⏹️ **You stopped the build.**\n\n**Summary — what I did:** I was building it and stopped when you asked; " +
+                "everything built so far is saved.\n\n**What to do next:** Say **resume** (or tap Resume) to carry on from where it " +
+                "stopped, or tell me what to change.", save = true)
             f.msg = null
         }
         viewModelScope.launch {
@@ -4654,8 +4679,9 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                         "(apkeditor d -i <app.apk> -o /root/files/rea/<name>), make your changes, then tap Rebuild & install."
                     return@launch
                 }
-                // Save state first, so an interruption after this point is resumable.
-                com.arin.builder.ApkRebuild.markRunning(app, path)
+                // Save state first (with this chat), so an interruption after this point is resumable and a crash summary
+                // can be posted to the right chat on the next launch.
+                com.arin.builder.ApkRebuild.markRunning(app, path, chat.orEmpty())
                 resumableRebuild = path
                 notice = "Rebuilding and signing… this keeps going if you leave the chat."
                 val apk = com.arin.builder.ApkRebuild.rebuildAndSign(app, path) { line ->
@@ -4693,6 +4719,13 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                     "another copy of this app is installed, uninstall that one first."), null, "")
                 opened.exceptionOrNull()?.let { notice = "Rebuilt. Tap Install in the chat." }
             } catch (e: CancellationException) {
+                // ARIN-PROTECTED: task-summary in every tab — even when YOU stop it, always say what happened, never stop silently.
+                refreshRebuildState()
+                notice = "Rebuild stopped. Tap Resume rebuild to continue."
+                postToBuildChat(chat, Message(fromUser = false, text = "⏹️ **You stopped the rebuild.**\n\n**Summary — what I did:** " +
+                    "I'd started packing your edited app back into a signed APK, then stopped when you asked. Your decoded files " +
+                    "and edits are saved.\n\n**What to do next:** Say **resume** (or tap Resume rebuild) to carry on from where it " +
+                    "stopped, or tell me what to change."), null, "")
                 throw e
             } catch (e: Throwable) {
                 // Leave the saved state in place so the user can resume or retry from where it stopped.

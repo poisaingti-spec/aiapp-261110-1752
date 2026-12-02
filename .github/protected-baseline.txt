@@ -238,3 +238,6 @@ chat/ChatViewModel.kt|task-summary in every tab|c9c4ce12d873
 chat/ChatViewModel.kt|full-power-low-credit|bd2b148518f0
 chat/ChatViewModel.kt|test-before-handover|2fae74294534
 selffix/TaskSummary.kt|one-time-override|e2e6ee854458
+chat/ChatViewModel.kt|task-summary in every tab|c1eb99342ee4
+chat/ChatViewModel.kt|task-summary in every tab|de5f3a0de131
+chat/ChatViewModel.kt|task-summary in every tab|3aa62dae1324
