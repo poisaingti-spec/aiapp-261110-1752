@@ -4733,11 +4733,16 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                 run.apkPath = shown.absolutePath
                 com.arin.builder.DownloadsExport.trySave(app, f)
                     .onFailure { e ->
-                        // The exact reason Android gave — never claimed to be in Downloads.
-                        val line = "${f.name}: ${e.message ?: e.javaClass.simpleName}"
+                        // The exact reason Android gave — never claimed to be in Downloads. Second option (owner's rule):
+                        // upload it and give the download link.
+                        val why = e.message ?: e.javaClass.simpleName
+                        val up = com.arin.builder.ApkUpload.upload(shown)
+                        val line = "${f.name}: $why" + (up.getOrNull()?.let { " — uploaded instead, download link: $it" }
+                            ?: " — uploading it failed too: ${up.exceptionOrNull()?.message}")
                         if (line !in run.saveErrors) run.saveErrors += line
-                        run.preSavedNote += "\nCouldn't save ${f.name} to Downloads: ${e.message ?: e.javaClass.simpleName} — it is NOT in " +
-                            "Downloads; the person can try again with Save to Phone (Downloads) on the APK card."
+                        run.preSavedNote += "\nCouldn't save ${f.name} to Downloads: $why — it is NOT in Downloads. " +
+                            (up.getOrNull()?.let { "It was uploaded instead; give the person this download link: $it" }
+                                ?: "Uploading it failed too (${up.exceptionOrNull()?.message}); the person can use Save to Phone (Downloads) or Share on the APK card.")
                         notice = "Couldn't save ${f.name} to Downloads: ${e.message ?: e.javaClass.simpleName}"
                     }
                     .getOrNull()?.also { saved ->
@@ -4854,7 +4859,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
     /** The reply's lines for the APKs this task saved to Downloads, or (Ask web on, attached APKs) staged for their card. */
     private fun apkLines(run: Run, shown: String): String =
         run.savedApks.filter { !shown.contains(it.name) }.joinToString("") { "\n\n📦 **${it.line}**" } +
-            run.saveErrors.joinToString("") { "\n\n⚠️ **Couldn't save to Downloads** — $it. It is NOT in your Download folder; tap **Save to Phone (Downloads)** below to try again." } +
+            run.saveErrors.joinToString("") { "\n\n⚠️ **Couldn't save to Downloads** — $it. It is NOT in your Download folder." } +
             run.stagedApks.filter { !shown.contains(it.name) }
                 .takeLast(1).joinToString("") { "\n\n📦 **Built and signed: ${com.arin.builder.DownloadsExport.describe(it)}**" }
 
@@ -4912,9 +4917,9 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                 "✅ **Task finished — saved the updated APK to your Download folder as ${s.name}**\n\n`${s.path}`\n\n" +
                     "Open My Files → Downloads → **${s.name}** to install it, or tap **📲 Install APK** on its card." +
                     (if (s.name != apk.name) " (Android added a number because a file named ${apk.name} was already there.)" else "")
-            } ?: ("⚠️ **Couldn't save ${apk.name} to your Download folder:** " +
-                (r.exceptionOrNull()?.let { it.message ?: it.javaClass.simpleName }.orEmpty()) +
-                ". It is NOT in Downloads — tap **Save to Phone (Downloads)** on its card to try again.")
+            } ?: com.arin.builder.ApkUpload.fallbackText(apk,
+                // Second option (owner's rule): the save failed, so it's uploaded and the download link is given.
+                r.exceptionOrNull()?.let { it.message ?: it.javaClass.simpleName }.orEmpty())
             postToBuildChat(run.chat.takeIf { it != TEMP_CHAT }, Message(fromUser = false, text = text,
                 apkPath = if (run.apkPath.isBlank() || run.apkPath != apk.absolutePath) apk.absolutePath else ""), null, "")
             notice = r.getOrNull()?.line ?: "Couldn't save ${apk.name} to Downloads."
@@ -5003,8 +5008,8 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                 }
                 // A failed save says exactly what Android said — it's never claimed to be in Downloads.
                 val savedLine = saved?.let { "📦 **${it.line}**" }
-                    ?: "⚠️ **Couldn't save it to Downloads:** ${savedResult.exceptionOrNull()?.let { it.message ?: it.javaClass.simpleName }.orEmpty()}. " +
-                        "It is NOT in your Download folder — tap **Save to Phone (Downloads)** below to try again."
+                    // Second option (owner's rule): the save failed, so it's uploaded and the download link is given.
+                    ?: com.arin.builder.ApkUpload.fallbackText(shareable, savedResult.exceptionOrNull()?.let { it.message ?: it.javaClass.simpleName }.orEmpty())
                 // ARIN-PROTECTED: task-summary in every tab — the rebuild ends with what was done, in plain English.
                 postToBuildChat(chat, Message(fromUser = false, apkPath = shareable.absolutePath,
                     text = "✅ **Rebuilt ${apk.name}.**\n\n$savedLine\n\n**Summary — what I did:** Took your edited, " +
@@ -5052,8 +5057,8 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         // Saved: kept ONLY in the Download folder — Arin's own copies go.
         if (save.isSuccess) withContext(Dispatchers.IO) { runCatching { staged.delete() }; runCatching { apk.delete() } }
         val where = save.getOrNull()?.let { "📦 **Saved to Downloads: ${it.name}** (${it.path})" }
-            ?: "⚠️ **Couldn't save it to Downloads:** ${save.exceptionOrNull()?.let { it.message ?: it.javaClass.simpleName }.orEmpty()}. " +
-                "It is NOT in your Download folder — tap **Save to Phone (Downloads)** below to try again."
+            // Second option (owner's rule): the save failed, so it's uploaded and the download link is given.
+            ?: com.arin.builder.ApkUpload.fallbackText(staged, save.exceptionOrNull()?.let { it.message ?: it.javaClass.simpleName }.orEmpty())
         postToBuildChat(chat, Message(fromUser = false, apkPath = staged.absolutePath,
             text = "✅ **Rebuilt and signed: ${com.arin.builder.DownloadsExport.describe(staged)}**\n\n$where\n\n" +
                 "**Summary — what I did:** Packed your edited app back into an APK, aligned it, signed it, checked the " +

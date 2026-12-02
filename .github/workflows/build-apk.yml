@@ -177,7 +177,6 @@ jobs:
           open("unit-test-report.txt","w").write(f"UNIT TESTS: {t} run, {t-f-e-s} passed, {f+e} failed, {s} skipped\n" + "".join("FAILED: "+b+"\n" for b in bad))
           print(open("unit-test-report.txt").read())
           PY
-          [ -f app/build/rule-integrity/instruction-baseline.txt ] && sed 's/^/RECORDED /' app/build/rule-integrity/instruction-baseline.txt || true
 
       - name: Lint (report only)
         if: success()

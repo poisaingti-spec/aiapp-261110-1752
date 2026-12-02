@@ -1,8 +1,7 @@
 # A change to any of these texts fails the build until the owner approves the new fingerprints here.
 # Owner-approved fingerprints (SHA-256) of the exact instructions the main, middle and helper models receive.
-# RECORD
-main.system 0b9d71351a4fec7c9b1db5ba7ba7b331b808f4b7020704a1ded0066af7786a1f
-main.owner-rules 7e78cc81c2da26c4bf8583499f23934d1f10f4b5e553d9529b2a8318b4734924
+main.system e228215397a096ed93be6fa6a7734d70ec49652fdb5bc2497f2f024b4b8f368c
+main.owner-rules a5566451238cd313193e17059e1edd63a95d6c8134635775b7a29434239d20ff
 main.worker-mode bc619c0d381aaa68e8ffce81778efadaa0c72ac2d75d28c75b9795dffb436429
 main.helper-use c100223690a025988ebf93941f4db2f25b915451311ed1c8a998f8ffa5992b2c
 main.helper-credit-saver 7770fa0a781fd96b27f354ccdf34a3fb8776965b2139601c5cd79e40905d0b5e

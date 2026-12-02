@@ -81,8 +81,8 @@ fun ApkCard(path: String) {
                                     com.arin.terminal.DeviceTest.lastSaved = r
                                     android.widget.Toast.makeText(context, "Saved: ${r.path}", android.widget.Toast.LENGTH_LONG).show()
                                 }
-                                // Exactly what Android said; nothing is claimed to be in Downloads.
-                                .onFailure { error = "Couldn't save it to Downloads: " + (it.message ?: it.javaClass.simpleName) }
+                                // Exactly what Android said; nothing is claimed to be in Downloads. Second option: upload, give the link.
+                                .onFailure { error = com.arin.builder.ApkUpload.fallbackText(apk, it.message ?: it.javaClass.simpleName) }
                             saving = false
                         }
                     },
@@ -116,13 +116,14 @@ fun ApkCard(path: String) {
                                     DownloadsExport.record(context, apk, r)
                                     android.widget.Toast.makeText(context, "Saved: ${r.path}", android.widget.Toast.LENGTH_LONG).show()
                                 }
-                                .onFailure { error = "Couldn't save it to Downloads: " + (it.message ?: it.javaClass.simpleName) }
+                                .onFailure { error = com.arin.builder.ApkUpload.fallbackText(apk, it.message ?: it.javaClass.simpleName) }
                             saving = false
                         }
                     },
                 ) { Text(if (saving) "Saving…" else "💾 Save to Phone (Downloads)") }
             }
-            error?.let { Text("⚠️ $it", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error) }
+            // The reason, and (when the save failed) the tappable download link of the uploaded copy.
+            error?.let { com.arin.design.MarkdownText(it) }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                 TextButton(onClick = {
                     val u = saved?.uri
