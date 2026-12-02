@@ -2386,10 +2386,11 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         }
         if (failChat != null) { if (lastFailure.isEmpty()) lastFailures.remove(failChat) else lastFailures[failChat] = lastFailure }
         // A build made on THIS phone: offer its APK in the chat (Install / Share), not only as a path.
+        val appCtx = getApplication<Application>()
         val phoneApkShareable = if (result.success) result.phoneApk?.let { p ->
             runCatching {
-                val f0 = java.io.File(p).let { if (it.exists()) it else java.io.File(com.arin.terminal.Linux.rootfs(app), p.removePrefix("/")) }
-                if (f0.exists()) com.arin.builder.ApkInstaller.toShareable(app, f0).absolutePath else ""
+                val f0 = java.io.File(p).let { if (it.exists()) it else java.io.File(com.arin.terminal.Linux.rootfs(appCtx), p.removePrefix("/")) }
+                if (f0.exists()) com.arin.builder.ApkInstaller.toShareable(appCtx, f0).absolutePath else ""
             }.getOrDefault("")
         }.orEmpty() else ""
         postToBuildChat(f.chat, Message(fromUser = false, text = text, apkPath = phoneApkShareable), progressId, steps)
