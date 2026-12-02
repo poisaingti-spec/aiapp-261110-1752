@@ -92,7 +92,32 @@ if [ -d "$IN" ]; then
       rm -rf "$IN/build"
       # The native aapt2 is an Android (bionic) program: it looks for Android's time-zone file, which Linux doesn't have,
       # and prints "couldn't find any tzdata when looking for Asia/Kolkata". An empty TZ means UTC with no file lookup.
-      TZ= J -jar "$TOOLS/apktool.jar" b --aapt "$A2" -f -o "$built" "$IN" >&2 || die "apktool couldn't rebuild $IN with the native aapt2 (see the messages above)."
+      if ! TZ= J -jar "$TOOLS/apktool.jar" b --aapt "$A2" -f -o "$built" "$IN" 2>&1 | tee "$work/apktool.log" >&2; then
+        # aapt2's own reason (apktool only says "exit code = 1").
+        why=$(grep -E 'error:|: error|E/|invalid|not found' "$work/apktool.log" | grep -v 'BrutException' | head -3 | tr '\n' ' ' | cut -c1-260)
+        # Big / obfuscated apps often have resources aapt2 refuses to recompile even when nobody touched them.
+        # If the resources and manifest were NOT edited, keep the original APK's compiled resources as they are and
+        # rebuild only the code (smali), assets and libs — same result as `apktool d -r`, without re-decoding.
+        edited=$(find "$IN/res" "$IN/AndroidManifest.xml" -newer "$IN/apktool.yml" -type f 2>/dev/null | head -1)
+        orig_name=$(sed -n 's/^apkFileName:[[:space:]]*//p' "$IN/apktool.yml" | head -1 | tr -d "\"'")
+        orig=""
+        if [ -n "$orig_name" ]; then
+          for d in "$(dirname "$IN")" /root/files /root /sdcard /storage/emulated/0; do
+            c=$(find "$d" -maxdepth 4 -type f -name "$orig_name" 2>/dev/null | head -1)
+            [ -n "$c" ] && is_apk "$c" && { orig="$c"; break; }
+          done
+        fi
+        [ -n "$edited" ] && die "aapt2 couldn't compile the app's resources: ${why:-see the messages above}. You edited $edited — check that file, then tap Resume rebuild."
+        [ -n "$orig" ] || die "aapt2 couldn't compile the app's resources: ${why:-see the messages above}. To rebuild without recompiling them, put the original ${orig_name:-APK} in /root/files and tap Resume rebuild."
+        say "aapt2 couldn't recompile the resources (${why:-unknown reason}). They weren't edited, so keeping the original ones from $orig and rebuilding only the code…"
+        raw="$work/raw"
+        cp -al "$IN" "$raw" 2>/dev/null || cp -a "$IN" "$raw" || die "Couldn't copy $IN (is the phone out of space?)"
+        rm -rf "$raw/res" "$raw/build" "$raw/AndroidManifest.xml" "$raw/resources.arsc"
+        (cd "$raw" && unzip -q -o "$orig" 'resources.arsc' 'AndroidManifest.xml' 'res/*' 2>/dev/null) || true
+        [ -f "$raw/resources.arsc" ] && [ -f "$raw/AndroidManifest.xml" ] || die "The original APK $orig has no resources.arsc/AndroidManifest.xml to reuse."
+        TZ= J -jar "$TOOLS/apktool.jar" b --aapt "$A2" -f -o "$built" "$raw" >&2 \
+          || die "apktool couldn't rebuild the code of $IN either (see the messages above)."
+      fi
     fi
   elif [ -f "$IN/AndroidManifest.xml" ] || [ -f "$IN/AndroidManifest.xml.json" ] || ls "$IN"/smali* >/dev/null 2>&1; then
     say "Rebuilding $IN with APKEditor…"
