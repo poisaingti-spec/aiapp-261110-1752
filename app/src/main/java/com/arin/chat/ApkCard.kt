@@ -41,7 +41,9 @@ fun ApkCard(path: String) {
     val exists = remember(path) { apk.isFile && apk.length() > 0 }
     /** Staged (Ask web on, attached APK): Install comes only after it's saved to Downloads. */
     val staged = remember(path) { path.contains("/" + ChatViewModel.STAGED_APKS + "/") }
-    var saved by remember(path) { mutableStateOf(DownloadsExport.recorded(context, apk) ?: DownloadsExport.savedCopy(apk)) }
+    // Re-read when any save is recorded (e.g. Arin saves the APK once the whole task is finished).
+    val version = DownloadsExport.recordedVersion
+    var saved by remember(path, version) { mutableStateOf(DownloadsExport.recorded(context, apk) ?: DownloadsExport.savedCopy(apk)) }
     var saving by remember(path) { mutableStateOf(false) }
     var error by remember(path) { mutableStateOf<String?>(null) }
     val test = com.arin.terminal.TestTarget.vmTests[path]

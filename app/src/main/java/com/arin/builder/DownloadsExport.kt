@@ -1,6 +1,8 @@
 package com.arin.builder
 
 import android.content.ContentValues
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import android.content.Context
 import android.media.MediaScannerConnection
 import android.net.Uri
@@ -78,10 +80,12 @@ object DownloadsExport {
      * it from a background thread. Throws with a plain reason when Android refuses or the copy is empty.
      */
     @Synchronized
-    fun save(context: Context, apk: File, appName: String? = null): Saved {
+    fun save(context: Context, apk: File, appName: String? = null, fileName: String? = null): Saved {
         if (!apk.isFile || apk.length() <= 0L) throw IOException("The APK is missing or empty (${apk.absolutePath}).")
         done[key(apk)]?.let { prev -> if (exists(context, prev)) return prev }
-        val name = safe(appName ?: nameOf(context, apk)).ifEmpty { "app" } + "_" + stamp() + ".apk"
+        // [fileName]: exactly the name the chat showed for this APK; otherwise <app_name>_<YYYYMMDD_HHMMSS>.apk.
+        val name = fileName?.let { n -> safe(n.removeSuffix(".apk")).ifEmpty { "app" } + ".apk" }
+            ?: (safe(appName ?: nameOf(context, apk)).ifEmpty { "app" } + "_" + stamp() + ".apk")
         val saved = if (Build.VERSION.SDK_INT >= 29) viaMediaStore(context, apk, name) else legacy(context, apk, name)
         if (saved.size <= 0L) throw IOException("Android saved ${saved.name} in Downloads, but the copy is empty.")
         // Shows it at once in file managers (My Files) and in other apps' file pickers (Virtual Master → Import → Files).
@@ -145,8 +149,12 @@ object DownloadsExport {
 
     private const val PREFS = "arin-apk-saves"
 
+    /** Goes up whenever a save is recorded, so every APK card showing that APK refreshes at once. */
+    var recordedVersion by androidx.compose.runtime.mutableIntStateOf(0)
+
     /** Remembers that [apk] (the copy a chat card shows) was saved to Downloads as [s]. */
     fun record(c: Context, apk: File, s: Saved) {
+        recordedVersion++
         runCatching {
             c.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
                 .putString(apk.absolutePath, listOf(s.name, s.path, s.uri?.toString().orEmpty(), s.size.toString()).joinToString("\u0000"))

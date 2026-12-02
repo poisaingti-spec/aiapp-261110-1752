@@ -4503,6 +4503,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                         withContext(Dispatchers.Main) { refreshChats() }
                     }
                 }
+                saveWhenFinished(run, failure == null && !stopped && !run.shownStopped)
                 ReplyService.stop(app) // counted: the notification stays while any other task still runs
                 // ARIN-PROTECTED: research-first-error-help — a failed reply: search the internet first, then say how to fix it.
                 if (failure != null && !stopped && !run.shownStopped && run.chat != TEMP_CHAT) {
@@ -4788,8 +4789,10 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                     .mapNotNull { com.arin.terminal.AdbGuard.hostFile(app, it, r.cwd ?: wd) }
                     .ifEmpty { listOfNotNull(com.arin.terminal.AdbGuard.newestApk(app)) }
             }
-            // Saved to the Download folder at once (Ask web on or off); its card shows the saved name and Install APK.
-            note += saveApks(run, made).joinToString("") { "\n${it.line}" } + run.preSavedNote.also { run.preSavedNote = "" }
+            // Ask web on, an attached APK rebuilt: kept in Arin until the whole task is finished, then saved to Downloads
+            // (the owner's rule, 2026-12-02). Otherwise saved at once, as before.
+            note += if (askWeb && com.arin.terminal.AdbGuard.repacks(cmd)) stageApks(run, made).joinToString("") { stagedLine(it) }
+            else saveApks(run, made).joinToString("") { "\n${it.line}" } + run.preSavedNote.also { run.preSavedNote = "" }
         }
         if (run.adb.record(cmd, r.exitCode, r.combined())) {
             if (askWeb && run.stagedApks.isNotEmpty() && run.savedApks.isEmpty()) return note +
@@ -4838,8 +4841,9 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private fun stagedLine(f: java.io.File) =
-        "\nBuilt and signed: ${com.arin.builder.DownloadsExport.describe(f)} — kept in Arin (not in Downloads yet); the person " +
-            "saves it with the Save to Phone (Downloads) button on the APK card in the chat."
+        "\nBuilt and signed: ${com.arin.builder.DownloadsExport.describe(f)} — kept in Arin. When the whole task is finished " +
+            "(all changes done, no more rebuilds), Arin saves the last one to the phone's Download folder as ${f.name}. " +
+            "Use that exact name when you tell the person."
 
     private fun stagedNote(run: Run): String =
         (run.stagedApks.lastOrNull()?.let { "The signed APK (${it.name}) is kept in Arin and shown on a card in the chat. " } ?: "") +
@@ -4850,7 +4854,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         run.savedApks.filter { !shown.contains(it.name) }.joinToString("") { "\n\n📦 **${it.line}**" } +
             run.saveErrors.joinToString("") { "\n\n⚠️ **Couldn't save to Downloads** — $it. It is NOT in your Download folder; tap **Save to Phone (Downloads)** below to try again." } +
             run.stagedApks.filter { !shown.contains(it.name) }
-                .joinToString("") { "\n\n📦 **Built and signed: ${com.arin.builder.DownloadsExport.describe(it)}** — tap **Save to Phone (Downloads)** below to keep it." }
+                .takeLast(1).joinToString("") { "\n\n📦 **Built and signed: ${com.arin.builder.DownloadsExport.describe(it)}**" }
 
     /**
      * Calls an MCP tool (REA among them). When the call built or signed an APK (REA's rebuild tools), that APK is found —
@@ -4870,8 +4874,39 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                 ?: (if (Regex("(?i)build|sign|pack|compile|repack|rebuild|apk|align|patch").containsMatchIn(name))
                     com.arin.terminal.AdbGuard.newestApk(app, System.currentTimeMillis() - started + 60_000)?.takeIf(fresh) else null)
         } ?: return r
-        val note = saveApks(run, listOf(made)).joinToString("") { "\n${it.line}" } + run.preSavedNote.also { run.preSavedNote = "" }
+        // Ask web on: kept until the whole task is finished, then saved. Otherwise saved at once.
+        val note = if (askWeb) stageApks(run, listOf(made)).joinToString("") { stagedLine(it) }
+            else saveApks(run, listOf(made)).joinToString("") { "\n${it.line}" } + run.preSavedNote.also { run.preSavedNote = "" }
         return r.copy(text = r.text + note)
+    }
+
+    /**
+     * Ask web on, an attached APK updated: once the WHOLE task has finished (the reply is done, nothing failed or was
+     * stopped), the last APK it built is saved to the phone's Download folder under exactly the name the chat showed
+     * for it, and the chat says so (or gives Android's exact reason if it refused). A task that didn't finish saves
+     * nothing; its APK card's Save to Phone (Downloads) button can still save it.
+     */
+    private fun saveWhenFinished(run: Run, finished: Boolean) {
+        val apk = run.stagedApks.lastOrNull() ?: return
+        val app = getApplication<Application>()
+        if (!finished) {
+            postToBuildChat(run.chat.takeIf { it != TEMP_CHAT }, Message(fromUser = false, text = "ℹ️ The task didn't finish, so " +
+                "**${apk.name}** was NOT saved to your Download folder. Tap **Save to Phone (Downloads)** on its card if you want it anyway."), null, "")
+            return
+        }
+        ArinApp.scope.launch {
+            val r = withContext(Dispatchers.IO) { runCatching { com.arin.builder.DownloadsExport.save(app, apk, fileName = apk.name) } }
+            r.getOrNull()?.let { com.arin.builder.DownloadsExport.record(app, apk, it); com.arin.terminal.DeviceTest.lastSaved = it }
+            val text = r.getOrNull()?.let { s ->
+                "✅ **Task finished — saved the updated APK to your Download folder as ${s.name}**\n\n`${s.path}`\n\n" +
+                    "Open My Files → Downloads → **${s.name}** to install it, or tap **📲 Install APK** on its card." +
+                    (if (s.name != apk.name) " (Android added a number because a file named ${apk.name} was already there.)" else "")
+            } ?: ("⚠️ **Couldn't save ${apk.name} to your Download folder:** " +
+                (r.exceptionOrNull()?.let { it.message ?: it.javaClass.simpleName }.orEmpty()) +
+                ". It is NOT in Downloads — tap **Save to Phone (Downloads)** on its card to try again.")
+            postToBuildChat(run.chat.takeIf { it != TEMP_CHAT }, Message(fromUser = false, text = text), null, "")
+            notice = r.getOrNull()?.line ?: "Couldn't save ${apk.name} to Downloads."
+        }
     }
 
     /** The APKs an install command [cmd] (run in [workDir]) names, saved to Downloads before it runs. */
@@ -5017,7 +5052,8 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
             f.takeIf { it.length() > 0 && runCatching { java.util.zip.ZipFile(it).use { z -> z.getEntry("AndroidManifest.xml") != null } }.getOrDefault(false) }
         } ?: throw com.arin.builder.ApkRebuild.RebuildError("The rebuilt APK is empty or isn't a valid APK (${apk.name}).")
         // Saved to the Download folder automatically (the owner's choice, 2026-12-02); a refusal is shown exactly.
-        val save = withContext(Dispatchers.IO) { com.arin.builder.DownloadsExport.trySave(app, staged) }
+        // Exactly the name the chat shows for it.
+        val save = withContext(Dispatchers.IO) { runCatching { com.arin.builder.DownloadsExport.save(app, staged, fileName = staged.name) } }
         save.getOrNull()?.let { com.arin.builder.DownloadsExport.record(app, staged, it); com.arin.terminal.DeviceTest.lastSaved = it }
         val where = save.getOrNull()?.let { "📦 **Saved to Downloads: ${it.name}** (${it.path})" }
             ?: "⚠️ **Couldn't save it to Downloads:** ${save.exceptionOrNull()?.let { it.message ?: it.javaClass.simpleName }.orEmpty()}. " +
