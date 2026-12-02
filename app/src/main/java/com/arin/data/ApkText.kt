@@ -52,9 +52,19 @@ object ApkText {
 
         // 4. Classes and web addresses from the DEX code.
         val classes = mutableListOf<String>(); val urls = linkedSetOf<String>()
-        entries.filter { it.name.matches(Regex("classes\\d*\\.dex")) }.forEach { e ->
-            bytes(e.name, 64 * 1024 * 1024)?.let { b -> runCatching { Dex.read(b, classes, urls) } }
+        // Read dex one at a time, cap each (a big app has several multi-MB dex files), and degrade on low memory instead
+        // of crashing the whole app: a huge APK still gets analyzed as far as memory allows.
+        var dexSkipped = 0
+        for (e in entries.filter { it.name.matches(Regex("classes\\d*\\.dex")) }) {
+            try {
+                val b = bytes(e.name, 24 * 1024 * 1024)
+                if (b == null) { dexSkipped++; continue }
+                runCatching { Dex.read(b, classes, urls) }
+            } catch (o: OutOfMemoryError) {
+                dexSkipped++  // the ByteArray is now unreferenced; carry on with what was read
+            }
         }
+        if (dexSkipped > 0) w.write("\n(note: $dexSkipped code file(s) were too large to list fully on this phone)\n")
         if (classes.isNotEmpty()) {
             val lib = Regex("^(android|androidx|kotlin|kotlinx|java|javax|com\\.google|org\\.jetbrains|okhttp3|okio|retrofit2|dagger|io\\.reactivex|org\\.intellij|com\\.squareup|org\\.json|_COROUTINE)\\.")
             val (libs, own) = classes.distinct().partition { lib.containsMatchIn(it) }

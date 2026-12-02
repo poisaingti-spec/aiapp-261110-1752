@@ -474,12 +474,15 @@ object Attachments {
         media.forEach { a ->
             val f = File(a.path)
             if (!f.exists()) return@forEach
-            when (a.kind) {
-                Attachment.IMAGE -> images += Image(a.mime.ifEmpty { "image/jpeg" }, base64(f.readBytes()))
-                Attachment.PDF ->
-                    if (provider == Provider.Gemini) images += pdfPagesAsImages(f)
-                    else pdfs += Pdf(a.name, base64(f.readBytes()))
-            }
+            // One oversized file must not crash the whole send: skip it on low memory instead (base64 needs ~2.3× the file in RAM).
+            try {
+                when (a.kind) {
+                    Attachment.IMAGE -> images += Image(a.mime.ifEmpty { "image/jpeg" }, base64(f.readBytes()))
+                    Attachment.PDF ->
+                        if (provider == Provider.Gemini) images += pdfPagesAsImages(f)
+                        else pdfs += Pdf(a.name, base64(f.readBytes()))
+                }
+            } catch (o: OutOfMemoryError) { /* skip this attachment; the rest of the message still sends */ }
         }
         return images to pdfs
     }
