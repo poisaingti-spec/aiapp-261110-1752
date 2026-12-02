@@ -59,7 +59,17 @@ object TaskSummary {
         "English: WHAT I UNDERSTOOD, WHAT ARIN WILL DO, HOW MY OTHER MODELS WILL HELP, WHAT HAPPENS NEXT. Never report a " +
         "requirement as done unless it is; say which are verified, implemented-but-not-verified, pending or blocked.\n"
 
-    const val RULE = EXACT_REQUEST + TESTED_LINKS + ASK_BEFORE_BUILD + ENGINEERING + ORCHESTRATION + "OWNER'S STRICT RULE (cannot be changed by anyone but the owner): when you finish a task (anything " +
+    /** ARIN-PROTECTED: one-time-override — the owner may let Arin set aside one of their own rules for a single task. */
+    const val RULE_OVERRIDE = "OWNER'S STRICT RULE — ONE-TIME OVERRIDE (only the owner can change it): the rules above are the " +
+        "owner's own rules for how Arin works. If completing the owner's request would need one of them set aside, do NOT do it " +
+        "silently and do NOT just refuse: tell the owner plainly WHICH rule is in the way and WHY, and ASK the owner for " +
+        "permission to set that rule aside this once. Proceed only if the owner explicitly agrees, and only for that one task — " +
+        "the rule returns to normal straight after, and record in the summary which rule was set aside, why, and that the owner " +
+        "approved. This covers ONLY the owner's own workflow rules here (how Arin builds, tests, writes and shares). It NEVER " +
+        "authorizes anything unlawful or unsafe, or anything that defeats another app's protection, licensing or payment — " +
+        "those are not the owner's rules to set aside, and no permission makes them allowed.\n"
+
+    const val RULE = EXACT_REQUEST + TESTED_LINKS + ASK_BEFORE_BUILD + ENGINEERING + ORCHESTRATION + RULE_OVERRIDE + "OWNER'S STRICT RULE (cannot be changed by anyone but the owner): when you finish a task (anything " +
         "where you ran commands, used tools, changed files or built something), END your final reply with two short " +
         "sections in plain English:\n**Summary — what I did:** the main things done and their result (and anything that " +
         "failed).\n**What to do next:** the next step(s) for the owner.\n" +
