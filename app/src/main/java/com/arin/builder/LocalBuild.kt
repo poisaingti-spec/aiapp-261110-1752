@@ -18,8 +18,8 @@ object LocalBuild {
 
     sealed class Outcome {
         /**
-         * Compiled. [apkPath] is a copy in the phone's public Download folder named [savedName] (or, when Android
-         * refused that, in app storage, with [savedError] saying why).
+         * Compiled. [apkPath] is the signed APK staged in Arin's own storage ([installFile]); it goes to the public
+         * Download folder only when the owner taps "Save to Phone (Downloads)" on its card ([savedName] stays null).
          */
         data class Ok(
             val apkPath: String,
@@ -29,7 +29,9 @@ object LocalBuild {
             val savedError: String? = null,
         ) : Outcome() {
             /** "Saved to Downloads: <name>", or why it couldn't be. */
-            val savedLine get() = savedName?.let { "Saved to Downloads: $it" } ?: "Couldn't save it to Downloads (${savedError.orEmpty()}); it's at $apkPath"
+            val savedLine get() = savedName?.let { "Saved to Downloads: $it" }
+                ?: savedError?.let { "Couldn't keep the APK ($it)" }
+                ?: "Built and signed: ${File(apkPath).name} — kept in Arin until you tap Save to Phone (Downloads)"
         }
         /** The code didn't compile; [log] holds the errors. */
         data class Errors(val log: String) : Outcome()
@@ -152,18 +154,16 @@ object LocalBuild {
     }
 
     /**
-     * Saves the signed APK to the public Download folder (<app_name>_<YYYYMMDD_HHMMSS>.apk) right away — before any
-     * install or test is tried — and keeps a private copy Android's installer can open.
+     * Stages the signed APK in Arin's own storage (files/shared-apks, which Android's installer can open). It is NOT
+     * written to the public Download folder here: the chat shows it with a "Save to Phone (Downloads)" button.
      */
     private fun save(context: Context, apk: File, appName: String): Outcome {
         val name = safeName(appName) + "-phone-build.apk"
-        // A private copy Android's installer can open (shared through Arin's file provider).
-        val installFile = runCatching { File(File(context.cacheDir, "apks").apply { mkdirs() }, name).also { apk.copyTo(it, overwrite = true) } }.getOrNull()
-        val saved = DownloadsExport.trySave(context, apk, appName)
-        saved.getOrNull()?.let { return Outcome.Ok(it.path, apk.length(), installFile, it.name) }
-        // Downloads refused it: keep it in Arin's own storage and say why.
-        val f = File(context.getExternalFilesDir(null), name)
-        apk.copyTo(f, overwrite = true)
-        return Outcome.Ok(f.absolutePath, apk.length(), installFile, savedError = saved.exceptionOrNull()?.message ?: "unknown reason")
+        val staged = runCatching {
+            File(File(context.filesDir, "shared-apks").apply { mkdirs() }, name).also { apk.copyTo(it, overwrite = true) }
+        }
+        val f = staged.getOrNull()?.takeIf { it.length() > 0 }
+            ?: return Outcome.Ok(apk.absolutePath, apk.length(), null, savedError = staged.exceptionOrNull()?.message ?: "the copy is empty")
+        return Outcome.Ok(f.absolutePath, f.length(), f)
     }
 }

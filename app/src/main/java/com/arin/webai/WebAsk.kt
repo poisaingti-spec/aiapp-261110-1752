@@ -78,7 +78,14 @@ object WebAsk {
     data class FileToGive(val name: String, val path: String, val mime: String)
 
     /** What came back: the answer (null = none), whether Arin fetched it in the background, files saved, attach notes. */
-    data class Reply(val text: String?, val byArin: Boolean = false, val saved: List<String> = emptyList(), val notes: List<String> = emptyList())
+    data class Reply(
+        val text: String?,
+        val byArin: Boolean = false,
+        val saved: List<String> = emptyList(),
+        val notes: List<String> = emptyList(),
+        /** Every code block on the site's answer, exactly as the site shows it (language, code). */
+        val codes: List<Pair<String, String>> = emptyList(),
+    )
 
     /** A request being asked in the background — or, when the site needs the owner, waiting in the sheet. */
     class Pending(val chat: String, val site: WebAiSite, val request: String, val files: List<FileToGive>, val onStage: (String) -> Unit) {

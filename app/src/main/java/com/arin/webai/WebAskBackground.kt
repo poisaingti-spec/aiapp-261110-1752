@@ -201,7 +201,10 @@ private fun AskRunner(p: WebAsk.Pending) {
             }
             // 6. Files, pictures and code the site made in its answer: saved to Download/Arin.
             val saved = pg.siteSaved.toMutableList()
-            PageJs.findDownloads(w).filter { (it.kind + "|" + it.url + "|" + it.label) !in filesBefore }.take(10).forEach { f ->
+            val fresh = PageJs.findDownloads(w).filter { (it.kind + "|" + it.url + "|" + it.label) !in filesBefore }
+            // Every code block of the answer, exactly as the site shows it (all of them, none cut off), for the model.
+            val codes = fresh.filter { it.kind == "code" }.reversed().map { it.lang to PageJs.codeText(w, it.index) }.filter { it.second.isNotBlank() }
+            fresh.take(10).forEach { f ->
                 val got = if (f.kind == "code") {
                     val ext = f.lang.lowercase().filter { it.isLetterOrDigit() }.take(6).ifBlank { "txt" }
                     val n = "$name-code-${System.currentTimeMillis() / 1000}-${f.index}.$ext"
@@ -209,7 +212,7 @@ private fun AskRunner(p: WebAsk.Pending) {
                 } else download(ctx, w, f.url, w.settings.userAgentString, null, null, siteCookies(w))
                 got?.let { saved += "Download/Arin/$it" }
             }
-            p.result.complete(WebAsk.Reply(answer.take(20_000).ifBlank { null }, byArin = true, saved = saved.distinct(), notes = notes))
+            p.result.complete(WebAsk.Reply(answer.ifBlank { null }, byArin = true, saved = saved.distinct(), notes = notes, codes = codes))
         } finally {
             pg.web?.let { runCatching { siteCookies(it).flush() } }
             pg.busy = false

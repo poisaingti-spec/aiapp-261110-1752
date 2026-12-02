@@ -7,6 +7,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -160,6 +161,38 @@ object TestTarget {
             } finally {
                 if (ask === a) ask = null
             }
+        }
+    }
+
+    /** A Virtual Master test started from an APK card: running, and what it found (per APK path). */
+    data class VmTest(val running: Boolean, val text: String)
+
+    val vmTests = androidx.compose.runtime.mutableStateMapOf<String, VmTest>()
+
+    /**
+     * The APK card's "Test in Virtual Master": finds the VM, installs [apk] there, opens it, watches logcat for 10
+     * seconds and taps around. Runs in the app's scope (keeps going when the chat scrolls or closes).
+     */
+    fun testInVirtualMaster(c: Context, apk: java.io.File) {
+        val key = apk.absolutePath
+        if (vmTests[key]?.running == true) return
+        vmTests[key] = VmTest(true, "Looking for the Virtual Master VM…")
+        com.arin.ArinApp.scope.launch(kotlinx.coroutines.Dispatchers.IO) {
+            val text = runCatching {
+                val pkg = c.packageManager.getPackageArchiveInfo(key, 0)?.packageName
+                    ?: return@runCatching "Couldn't read the app's package name from the APK."
+                val d = detect(c)
+                val vm = d.virtualDevice ?: return@runCatching "ℹ️ ${vmHelp(d)}"
+                vmTests[key] = VmTest(true, "Testing on ${vm.model.ifBlank { vm.serial }}…")
+                val r = DeviceTest.run(c, apk, pkg, vm.serial)
+                when (r.kind) {
+                    DeviceTest.Kind.PASS -> "✅ Tested in Virtual Master: it installed, opened, logcat showed no crash for 10 seconds, and tapping around didn't crash it."
+                    DeviceTest.Kind.CRASH -> "⚠️ In Virtual Master it opened but crashed: ${r.detail.take(200)}"
+                    DeviceTest.Kind.INSTALL_FAILED, DeviceTest.Kind.NEEDS_PAIRING -> "🛑 Stopped after ${AdbGuard.MAX_TRIES} tries: ${r.detail.take(200)}"
+                    DeviceTest.Kind.NOT_READY, DeviceTest.Kind.ERROR -> "ℹ️ Couldn't test it: ${r.detail.take(200)}"
+                }
+            }.getOrElse { "ℹ️ Couldn't test it: ${it.message}" }
+            vmTests[key] = VmTest(false, text)
         }
     }
 

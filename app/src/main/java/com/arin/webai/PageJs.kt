@@ -246,10 +246,14 @@ object PageJs {
     suspend fun answerAfter(w: WebView, snippet: String): String {
         val raw = eval(w, """
             (function(s){ try {
-              var sel = String(window.getSelection ? window.getSelection() : '').trim(); if (sel.length > 20) return sel.slice(0, 20000);
-              var t = document.body.innerText.replace(/[ \t]+/g,' '); var flat = t.replace(/\s+/g,' ');
+              var sel = String(window.getSelection ? window.getSelection() : '').trim(); if (sel.length > 20) return sel;
+              // Found on a whitespace-flattened copy, returned from the page's own text: whole, with its line breaks
+              // (code and smali keep their lines), never cut off.
+              var t = document.body.innerText; var flat = '', map = [], sp = false;
+              for (var k = 0; k < t.length; k++) { var ch = t[k];
+                if (/\s/.test(ch)) { if (!sp) { flat += ' '; map.push(k); } sp = true; } else { flat += ch; map.push(k); sp = false; } }
               var i = flat.lastIndexOf(s); if (i < 0) return '';
-              return flat.slice(i + s.length).trim().slice(0, 20000);
+              var e = i + s.length; return t.slice(e < map.length ? map[e] : t.length).trim();
             } catch(e) { return ''; } })(${WebAiText.jsString(snippet)})
         """.trimIndent())
         return unescape(raw)

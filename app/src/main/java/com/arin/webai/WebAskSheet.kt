@@ -106,7 +106,7 @@ fun WebAskSheet(p: WebAsk.Pending) {
                         var a = PageJs.answerAfter(w, snippet)
                         if (a.isBlank()) a = PageJs.unescape(PageJs.eval(w, "(document.body?document.body.innerText:'').slice(-4000)"))
                         if (a.isBlank()) Toast.makeText(ctx, "No answer found on the page yet. Select the answer text, then tap again.", Toast.LENGTH_LONG).show()
-                        else WebAsk.answer(p.chat, a.take(20_000))
+                        else WebAsk.answer(p.chat, a)
                     }
                 }) { Text(if (ready) "Use this answer" else "Use this answer (now)") }
             }

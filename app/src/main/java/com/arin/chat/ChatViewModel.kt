@@ -81,11 +81,11 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         val retries = com.arin.terminal.RetryGuard()
         /** Strict 2-try cap on phone installs / adb pairing / adb install in this task (edits don't reset it). */
         val adb = com.arin.terminal.AdbGuard()
-        /** Signed APKs this task saved to Downloads (named in the reply, with Install / Share on the last one). */
-        val savedApks = mutableListOf<com.arin.builder.DownloadsExport.Saved>()
-        /** The shareable copy of the newest saved APK, for the reply's Install / Share buttons. */
+        /** Signed APKs this task built, staged in Arin's storage (named in the reply; the newest gets the APK card). */
+        val stagedApks = mutableListOf<java.io.File>()
+        /** The staged copy of the newest APK, for the reply's card (Save to Phone (Downloads) / Test in Virtual Master). */
         var apkPath = ""
-        /** "Saved to Downloads" lines for the command about to run (its APK was saved before it installs it). */
+        /** "Built and signed" lines for the command about to run (its APK was staged before it installs it). */
         var preSavedNote = ""
         /** Replies sent back because their tool call was in a format Arin can't run (at most twice). */
         var wireNudges = 0
@@ -3374,14 +3374,26 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         val reply = if (r.text.isNullOrBlank())
             "[No answer came back from ${site.name}. Continue the task without it, and don't ask ${site.name} again for this task unless the owner says so.]"
         else buildString {
+            // The whole answer, never cut: kept as a file with each code block saved and checked on its own; a very long
+            // answer is given in full through those files (read them in parts) rather than cut off here.
+            val codes = r.codes.joinToString("") { (lang, code) -> "\n\n```$lang\n${code.trimEnd()}\n```" }
+            val whole = r.text + (if (codes.isNotEmpty()) "\n\n[The answer's code blocks, exactly as ${site.name} shows them:]$codes" else "")
+            val kept = withContext(Dispatchers.IO) { com.arin.webai.WebPatch.save(getApplication(), site.name, whole) }
             append("${site.name}'s answer (${if (r.byArin) "Arin sent your request and read the reply in the background" else "sent and brought back by the owner"}):\n\n")
-            append(r.text.take(16_000))
+            if (whole.length <= WEB_ANSWER_INLINE || kept == null) append(whole)
+            else append(whole.take(WEB_ANSWER_INLINE) + "\n\n[…the answer goes on (${whole.length} characters in all). Read the rest from ${kept.answerPath}.]")
+            kept?.let { append("\n\n").append(com.arin.webai.WebPatch.describe(it)) }
             val notes = r.notes + missing.map { "$it: no attached file with that name in this chat" }
             if (notes.isNotEmpty()) append("\n\nFiles for ${site.name}: " + notes.joinToString("; ") + ".")
             if (r.saved.isNotEmpty()) append("\n\nFiles ${site.name} made, saved on the phone: " + r.saved.joinToString() + ". Tell the owner where they are.")
             append("\n\nCarry out its best suggestion now: make the change yourself with your tools (don't just describe it), " +
                 "after checking it's correct and fits the owner's request — it's another model's output. If it's wrong or unsafe, " +
                 "say why and do the task your own way.")
+            // APK patching: apply the site's code into the unpacked APK, then rebuild and sign (the owner saves it from the card).
+            append("\n\nIf this is a change to an unpacked APK: apply each block into the decoded folder (copy the saved block " +
+                "files into place, or edit), then rebuild and sign it with bash ${com.arin.terminal.Linux.REBUILD_SIGN_SCRIPT} " +
+                "<decoded folder>. Arin keeps the signed APK inside the app and shows it on a card with a Save to Phone " +
+                "(Downloads) button — don't copy it anywhere yourself.")
         }
         return reply to step
     }
@@ -4418,8 +4430,9 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                 foundMedia += com.arin.media.MediaSearch.linked(answer).filter { l -> foundMedia.none { it.url == l.url } }
                 foundMedia += Prompt.drawings(answer).filter { d -> foundMedia.none { it.url == d.url } }
                 val shown0 = com.arin.media.MediaSearch.withoutImages(Prompt.clean(answer)) + buildNote
-                // Every signed APK this task saved to Downloads is named in the reply (Install / Share below it).
-                val shown = shown0 + run.savedApks.filter { !shown0.contains(it.name) }.joinToString("") { "\n\n📦 **${it.line}**" }
+                // Every signed APK this task built is named in the reply (its card: Save to Phone (Downloads) / Test in Virtual Master).
+                val shown = shown0 + run.stagedApks.filter { !shown0.contains(it.name) }
+                    .joinToString("") { "\n\n📦 **Built and signed: ${com.arin.builder.DownloadsExport.describe(it)}** — tap **Save to Phone (Downloads)** below to keep it." }
                 val didWork = ran.any { it.kind != "steer" }
                 val msg = if (failure != null && shown.isBlank() && !didWork) {
                     Message(fromUser = false, text = failure!!, failed = true)
@@ -4690,49 +4703,57 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         private set
 
     /**
-     * Saves [apks] (signed APKs in Arin's Linux) to the public Download folder — each only once — and puts the newest on
-     * the reply's Install / Share buttons. Done before any adb or terminal install of them.
+     * Stages [apks] (signed APKs in Arin's Linux) in Arin's own storage — each checked (not empty, a real APK) — and puts
+     * the newest on the reply's APK card. They are NOT written to the public Download folder: the card's
+     * "Save to Phone (Downloads)" button does that when the owner taps it.
      */
-    private suspend fun saveApks(run: Run, apks: List<java.io.File>): List<com.arin.builder.DownloadsExport.Saved> {
+    private suspend fun stageApks(run: Run, apks: List<java.io.File>): List<java.io.File> {
         if (apks.isEmpty()) return emptyList()
         val app = getApplication<Application>()
         val out = withContext(Dispatchers.IO) {
-            apks.mapNotNull { f ->
-                com.arin.builder.DownloadsExport.trySave(app, f)
-                    .onFailure { notice = "Couldn't save ${f.name} to Downloads: ${it.message.orEmpty().take(120)}" }
-                    .getOrNull()?.also { saved ->
-                        if (run.savedApks.none { it.path == saved.path }) run.savedApks += saved
-                        run.apkPath = com.arin.builder.ApkInstaller.toShareable(app, f).absolutePath
-                        com.arin.terminal.DeviceTest.lastSaved = saved
-                    }
-            }
+            apks.filter { f -> f.length() > 0 && runCatching { java.util.zip.ZipFile(f).use { it.getEntry("AndroidManifest.xml") != null } }.getOrDefault(false) }
+                .map { f -> com.arin.builder.ApkInstaller.toShareable(app, f) }
+                .filter { it.length() > 0 }
+                .onEach { staged ->
+                    run.stagedApks.removeAll { it.absolutePath == staged.absolutePath }
+                    run.stagedApks += staged
+                    run.apkPath = staged.absolutePath
+                }
         }
-        out.lastOrNull()?.let { run.status = it.line }
+        out.lastOrNull()?.let { run.status = "Built and signed: ${it.name}" }
         return out
+    }
+
+    private fun stagedLine(f: java.io.File) =
+        "\nBuilt and signed: ${com.arin.builder.DownloadsExport.describe(f)} — kept in Arin (not in Downloads yet); the person " +
+            "saves it with the Save to Phone (Downloads) button on the APK card in the chat."
+
+    /** What to tell the model when phone installs are stopped: where the APK is and how the person gets it. */
+    private fun stoppedInstallNote(run: Run): String {
+        val staged = run.stagedApks.lastOrNull()
+        return (staged?.let { "The signed APK (${it.name}) is kept in Arin and shown on a card in the chat. " } ?: "") +
+            com.arin.builder.DownloadsExport.manualInstall(null)
     }
 
     /**
      * Before a terminal command: why it isn't run (the same failed command, or the 2-try phone-install cap), else null.
-     * An install command's APK is saved to Downloads first.
+     * An install command's APK is staged for the chat's APK card first.
      */
     private suspend fun beforeCommand(run: Run, cmd: String, wd: String?): String? {
         run.preSavedNote = ""
         run.retries.check(cmd, wd)?.let { return it }
         val why = run.adb.check(cmd)
         if (why == null) {
-            // Before any adb / terminal install: the APK it installs is saved to Downloads first.
-            if (com.arin.terminal.AdbGuard.isInstall(cmd)) run.preSavedNote = saveApksBeforeInstall(run, cmd, wd).joinToString("") { "\n${it.line}" }
+            if (com.arin.terminal.AdbGuard.isInstall(cmd)) run.preSavedNote = stageApksOf(run, cmd, wd).joinToString("") { stagedLine(it) }
             return null
         }
-        // Install cap reached: the APK is (made sure to be) in Downloads; say how to install it by hand.
-        val saved = saveApksBeforeInstall(run, cmd, wd).lastOrNull() ?: run.savedApks.lastOrNull()
-        return why + " " + (saved?.let { "The signed APK is already saved in Downloads as ${it.name} (${it.path}). " } ?: "") +
-            com.arin.builder.DownloadsExport.manualInstall(saved) + " Tell the person this and stop trying to install."
+        stageApksOf(run, cmd, wd)
+        return why + " " + stoppedInstallNote(run) + " Tell the person this and stop trying to install."
     }
 
     /**
-     * After a terminal command: a signed APK it made (the last APK path it printed) is saved to Downloads at once, and
-     * phone installs get at most 2 failed tries in this task (then: stop, with the manual steps). Returns notes for the model.
+     * After a terminal command: a signed APK it made (the last APK path it printed) is staged for the chat's APK card,
+     * and phone installs get at most 2 failed tries in this task (then: stop, with the manual steps). Notes for the model.
      */
     private suspend fun afterCommand(run: Run, cmd: String, wd: String?, r: com.arin.terminal.Termux.Result): String {
         val app = getApplication<Application>()
@@ -4741,14 +4762,11 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         if (r.exitCode == 0 && com.arin.terminal.AdbGuard.signs(cmd)) {
             val made = com.arin.terminal.AdbGuard.printedApks(r.combined()).takeLast(1)
                 .mapNotNull { com.arin.terminal.AdbGuard.hostFile(app, it, r.cwd ?: wd) }
-            note += saveApks(run, made).joinToString("") { "\n${it.line}" }
+            note += stageApks(run, made).joinToString("") { stagedLine(it) }
         }
         if (run.adb.record(cmd, r.exitCode, r.combined())) {
-            val saved = run.savedApks.lastOrNull()
             note += "\nSTOP: phone install / adb failed ${com.arin.terminal.AdbGuard.MAX_TRIES} times — no more install, " +
-                "pairing or adb retries in this task. " +
-                (saved?.let { "The signed APK is already saved in Downloads as ${it.name} (${it.path}). " } ?: "") +
-                com.arin.builder.DownloadsExport.manualInstall(saved) + " Tell the person this and finish."
+                "pairing or adb retries in this task. " + stoppedInstallNote(run) + " Tell the person this and finish."
         }
         return note
     }
@@ -4761,10 +4779,10 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
             "\n\n**What to do next:** Say **carry on** to try again, or pick another model."
     }
 
-    /** The APKs an install command [cmd] (run in [workDir]) names, saved to Downloads before it runs. */
-    private suspend fun saveApksBeforeInstall(run: Run, cmd: String, workDir: String?): List<com.arin.builder.DownloadsExport.Saved> {
+    /** The APKs an install command [cmd] (run in [workDir]) names, staged for the chat's APK card. */
+    private suspend fun stageApksOf(run: Run, cmd: String, workDir: String?): List<java.io.File> {
         val app = getApplication<Application>()
-        return saveApks(run, com.arin.terminal.AdbGuard.apkArgs(cmd).mapNotNull { com.arin.terminal.AdbGuard.hostFile(app, it, workDir) })
+        return stageApks(run, com.arin.terminal.AdbGuard.apkArgs(cmd).mapNotNull { com.arin.terminal.AdbGuard.hostFile(app, it, workDir) })
     }
 
     /** Refreshes [resumableRebuild] from the saved state (an interrupted rebuild whose project still exists). */
@@ -4810,62 +4828,27 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                 // Done: clear the saved state so the button goes back to "Rebuild & install".
                 com.arin.builder.ApkRebuild.clearState(app)
                 resumableRebuild = null
-                // Put the APK in the chat (Install / Share buttons), so it's always reachable even if the installer doesn't open.
-                val shareable = com.arin.builder.ApkInstaller.toShareable(app, apk)
-                // FIRST, before any adb or terminal install: a copy in the public Download folder, checked (not empty).
-                val savedResult = withContext(Dispatchers.IO) { com.arin.builder.DownloadsExport.trySave(app, apk) }
-                val saved = savedResult.getOrNull()
-                if (saved != null) com.arin.terminal.DeviceTest.lastSaved = saved
-                val savedLine = saved?.let { "📦 **${it.line}**" }
-                    ?: "⚠️ Couldn't save it to Downloads (${savedResult.exceptionOrNull()?.message.orEmpty().take(160)}) — use **Share / Save** below."
+                // Staged in Arin's own storage (files/shared-apks) — NOT written to the public Download folder yet.
+                val staged = com.arin.builder.ApkInstaller.toShareable(app, apk)
+                // Signing verification passed inside the rebuild (zip-aligned, signed, verified); the staged copy must be a
+                // real, non-empty APK before the card is shown.
+                val ok = withContext(Dispatchers.IO) {
+                    staged.length() > 0 && runCatching { java.util.zip.ZipFile(staged).use { it.getEntry("AndroidManifest.xml") != null } }.getOrDefault(false)
+                }
+                if (!ok) throw com.arin.builder.ApkRebuild.RebuildError("The rebuilt APK is empty or isn't a valid APK (${staged.name}).")
+                // The card waits for the owner (their 2026-12-02 order): Save to Phone (Downloads) exports it; Test in
+                // Virtual Master runs the test when they tap it.
                 // ARIN-PROTECTED: test-before-handover — a rebuilt APK is tested on THIS PHONE (Wireless debugging), not GitHub;
                 // GitHub's emulator is only for Build mode (source). Needs Developer options + Wireless debugging on.
                 // ARIN-PROTECTED: task-summary in every tab — the rebuild ends with what was done, in plain English.
-                postToBuildChat(chat, Message(fromUser = false, apkPath = shareable.absolutePath,
-                    text = "✅ **Rebuilt ${apk.name}.**\n\n$savedLine\n\n**Summary — what I did:** Took your edited, " +
-                    "unpacked app, packed it back into an APK, signed it so Android accepts it, and saved it to your Download folder. " +
-                    "Next I ask where to test it (result below)." +
-                    "\n\n**What to do next:** Tap **Install** below (or **Share** to save or send it). It's signed with Arin's key, so if " +
-                    "another copy of this app is installed, uninstall that one first."), null, "")
-                // The result (with its Install / Share buttons) is in the chat FIRST, so a slow or failing test can never
-                // hold back or lose a finished APK; the test result follows as its own message, then the installer opens.
-                val pkg = runCatching { app.packageManager.getPackageArchiveInfo(shareable.absolutePath, 0)?.packageName }.getOrNull().orEmpty()
-                notice = "Rebuilt ${apk.name}. Choose where to test it…"
-                // Where to test: Virtual Master VM (found automatically), this phone, GitHub (needs source), or Downloads only.
-                val appLabel = saved?.name?.substringBeforeLast('_')?.substringBeforeLast('_') ?: apk.nameWithoutExtension
-                val (choice, found) = com.arin.terminal.TestTarget.choose(app, appLabel, saved?.name, hasSource = false)
-                // Fallback when the device can't run it: the rebuild already zip-aligned and signature-verified the APK,
-                // so report that static check instead — it's still a valid, installable APK.
-                val staticChecked = "Checked another way: it's built, zip-aligned and signature-verified, so it's a valid, installable APK (just not run)."
-                val manual = (saved?.let { "It's saved in Downloads as ${it.name}. " } ?: "") + com.arin.builder.DownloadsExport.manualInstall(saved)
-                val where = if (choice == com.arin.terminal.TestTarget.Choice.VIRTUAL) "the Virtual Master VM" else "your phone"
-                if (choice == com.arin.terminal.TestTarget.Choice.VIRTUAL || choice == com.arin.terminal.TestTarget.Choice.PHONE) notice = "Testing it on $where…"
-                val test = when {
-                    choice != com.arin.terminal.TestTarget.Choice.VIRTUAL && choice != com.arin.terminal.TestTarget.Choice.PHONE -> null
-                    pkg.isBlank() -> com.arin.terminal.DeviceTest.Result(com.arin.terminal.DeviceTest.Kind.ERROR, "couldn't read the app's package name")
-                    else -> runCatching { com.arin.terminal.TestTarget.runChosen(app, choice, found, shareable, pkg) }
-                        .getOrElse { com.arin.terminal.DeviceTest.Result(com.arin.terminal.DeviceTest.Kind.ERROR, it.message ?: "test failed") }
-                }
-                val testNote = when {
-                    choice == com.arin.terminal.TestTarget.Choice.DOWNLOADS -> "⏭️ Skipped testing, as you chose. $manual"
-                    choice == com.arin.terminal.TestTarget.Choice.GITHUB -> "ℹ️ GitHub's emulator needs the app's source code, and a repacked APK has none. $staticChecked $manual"
-                    test == null -> "ℹ️ Not tested. $staticChecked"
-                    else -> when (test.kind) {
-                        com.arin.terminal.DeviceTest.Kind.PASS -> "✅ Tested on $where: it installed, opened, logcat showed no crash for 10 seconds, and tapping around didn't crash it."
-                        com.arin.terminal.DeviceTest.Kind.CRASH -> "⚠️ On $where it opened but **crashed**: ${test.detail.take(200)} You can still install it above, but it may not run."
-                        com.arin.terminal.DeviceTest.Kind.INSTALL_FAILED, com.arin.terminal.DeviceTest.Kind.NEEDS_PAIRING ->
-                            "🛑 Stopped after ${com.arin.terminal.AdbGuard.MAX_TRIES} tries on $where (${test.detail.take(160)}) — no more retries. $manual"
-                        com.arin.terminal.DeviceTest.Kind.NOT_READY ->
-                            "ℹ️ Not run on $where yet: ${test.detail.take(300)} $staticChecked"
-                        com.arin.terminal.DeviceTest.Kind.ERROR -> "ℹ️ Couldn't run it on $where (${test.detail.take(160)}). $staticChecked $manual"
-                    }
-                }
-                postToBuildChat(chat, Message(fromUser = false, text = "**Test of ${apk.name}:** $testNote"), null, "")
-                // "Only save to Downloads" means just that: no installer pops up (Install is still in the chat).
-                if (choice != com.arin.terminal.TestTarget.Choice.DOWNLOADS) {
-                    val opened = runCatching { com.arin.builder.ApkInstaller.install(app, shareable) }
-                    opened.exceptionOrNull()?.let { notice = "Rebuilt. Tap Install in the chat." }
-                } else notice = saved?.line ?: "Rebuilt. Tap Install in the chat."
+                postToBuildChat(chat, Message(fromUser = false, apkPath = staged.absolutePath,
+                    text = "✅ **Rebuilt and signed: ${com.arin.builder.DownloadsExport.describe(staged)}**\n\n" +
+                    "**Summary — what I did:** Packed your edited app back into an APK, aligned it, signed it and checked the " +
+                    "signature. It's kept inside Arin for now — nothing was saved to your Download folder yet." +
+                    "\n\n**What to do next:** Tap **💾 Save to Phone (Downloads)** below to save it, then **📲 Install APK**. " +
+                    "Or tap **🧪 Test in Virtual Master** to try it there first. It's signed with Arin's key, so if another " +
+                    "copy of this app is installed, uninstall that one first."), null, "")
+                notice = "Rebuilt ${staged.name}. Tap Save to Phone (Downloads) in the chat to keep it."
             } catch (e: CancellationException) {
                 // ARIN-PROTECTED: task-summary in every tab — even when YOU stop it, always say what happened, never stop silently.
                 refreshRebuildState()
@@ -5560,6 +5543,9 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     companion object {
+        /** A Web AI answer up to this long goes to the model in the reply itself; a longer one is read from its saved file. */
+        const val WEB_ANSWER_INLINE = 60_000
+
         /** Sent back when a reply's tool call was in a function-call format Arin can't run (so nothing ran). */
         const val WIRE_NUDGE = "Your last step was written in a function-call format (DSML / invoke / function_calls) that Arin can't " +
             "run, so NOTHING ran. Never use that format. Send the step again in Arin's format, as the last thing " +

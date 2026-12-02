@@ -16,12 +16,12 @@ import java.util.Date
 import java.util.Locale
 
 /**
- * Every signed APK Arin builds, repacks or signs is copied to the phone's public
- * Download folder (/storage/emulated/0/Download/<app_name>_<YYYYMMDD_HHMMSS>.apk) the moment it exists, BEFORE any adb
- * or terminal install is tried, so a failing install can never lose it. Written through MediaStore.Downloads on
- * Android 10+ (no storage permission, no EACCES), finished with IS_PENDING = 0 and a media scan so it shows at once in
- * My Files → Downloads and in Virtual Master → Import → Files. The copy is checked (it exists and is not empty) before
- * Arin says "Saved to Downloads: <name>".
+ * Saves a signed APK to the phone's public Download folder (/storage/emulated/0/Download/<app_name>_<YYYYMMDD_HHMMSS>.apk)
+ * when the owner taps "Save to Phone (Downloads)" on its card in the chat — built APKs are only staged in Arin's own
+ * storage until then. Written through MediaStore.Downloads on Android 10+ (MIME application/vnd.android.package-archive,
+ * no storage permission, no EACCES), finished with IS_PENDING = 0 and a media scan so it shows at once in My Files →
+ * Downloads and in Virtual Master → Import → Files. The copy is checked (it exists and is not empty) before Arin says
+ * "Saved to Downloads: <name>".
  */
 object DownloadsExport {
     const val APK_MIME = "application/vnd.android.package-archive"
@@ -65,6 +65,10 @@ object DownloadsExport {
     /** [save] off the main thread. */
     suspend fun saveApk(context: Context, apk: File, appName: String? = null): Saved =
         withContext(Dispatchers.IO) { save(context, apk, appName) }
+
+    /** [save] off the main thread, reporting a problem instead of throwing (the APK card's Save to Phone button). */
+    suspend fun saveApkResult(context: Context, apk: File): Result<Saved> =
+        withContext(Dispatchers.IO) { runCatching { save(context, apk) } }
 
     /** [save] that reports a problem instead of throwing (the caller says what happened in the chat). */
     fun trySave(context: Context, apk: File, appName: String? = null): Result<Saved> = runCatching { save(context, apk, appName) }
@@ -140,7 +144,11 @@ object DownloadsExport {
     /** How to install a saved APK by hand (used when adb or the phone terminal can't). */
     fun manualInstall(s: Saved?): String {
         val n = s?.name ?: "the APK"
-        return "Install it by hand: open My Files → Downloads → tap $n → Install (if asked, allow \"Install unknown apps\" for " +
+        val first = if (s == null) "Tap Save to Phone (Downloads) on the APK card in the chat, then install" else "Install"
+        return "$first it by hand: open My Files → Downloads → tap $n → Install (if asked, allow \"Install unknown apps\" for " +
             "My Files). In Virtual Master: Import → Files → Downloads → $n."
     }
+
+    /** "name (12.3 MB)". */
+    fun describe(f: File): String = f.name + " (" + String.format(Locale.US, "%.1f MB", f.length() / 1_048_576.0) + ")"
 }

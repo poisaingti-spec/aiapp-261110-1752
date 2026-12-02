@@ -131,3 +131,26 @@ class WireCallTest {
         assertTrue(com.arin.llm.Prompt.looksUnfinished("178 classes are missing. Let me confirm exactly."))
     }
 }
+
+/** A Web AI answer's code blocks are found whole and checked before they're applied. */
+class WebPatchTest {
+    private val answer = "Here is the fix.\n\nFile: smali/com/x/Main.smali\n```smali\n.class public Lcom/x/Main;\n.super Ljava/lang/Object;\n" +
+        ".method public run()V\n    return-void\n.end method\n```\n\nAnd res/values/strings.xml:\n```xml\n<resources>\n  <string name=\"app_name_1\">X</string>\n</resources>\n```\n" +
+        "\n```smali\n.method public cut()V\n    return-void\n```\n"
+
+    @Test fun findsEveryBlockWithItsTarget() {
+        val b = com.arin.webai.WebPatch.blocks(answer)
+        assertEquals(3, b.size)
+        assertEquals("smali/com/x/Main.smali", b[0].target)
+        assertEquals("res/values/strings.xml", b[1].target)
+        assertTrue(b[1].code.contains("app_name_1"))
+    }
+
+    @Test fun checksEachBlock() {
+        val b = com.arin.webai.WebPatch.blocks(answer)
+        assertNull(b[0].problem)
+        assertNull(b[1].problem)
+        assertNotNull("a cut-off method is caught", b[2].problem)
+        assertNotNull(com.arin.webai.WebPatch.check("xml", null, "<a><b></a>"))
+    }
+}

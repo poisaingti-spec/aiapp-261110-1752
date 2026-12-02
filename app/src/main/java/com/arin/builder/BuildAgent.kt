@@ -938,16 +938,15 @@ class BuildAgent(
                 when (val out = LocalBuild.build(ctx, localSlug, appName) { }) {
                     is LocalBuild.Outcome.Ok -> {
                         phoneApk = out.apkPath
-                        // Saved to the public Download folder already (before any install or test): say so first.
+                        // Staged in Arin (not in Downloads until the owner taps Save to Phone on its card): say so first.
                         step(BuildEvent.Kind.DONE, out.savedLine)
-                        out.savedName?.let { n -> com.arin.terminal.DeviceTest.lastSaved = DownloadsExport.Saved(n, out.size, null, out.apkPath) }
                         if (localOnly) {
                             if (self && repo.owner != LOCAL_OWNER && pendingFiles.isNotEmpty()) {
                                 step(BuildEvent.Kind.STEP, "Saving the changes to Arin's source on GitHub too")
                                 runCatching { currentSha = gh.commit(repo, pendingFiles.toMap(), "Arin: ${req.description.take(60)} (built on the phone)", emptyMap()) { _, _, _, _ -> } }
                             }
                             val zip = LocalBuild.saveSourceZip(ctx, localSlug, appName)
-                            step(BuildEvent.Kind.DONE, "APK ready (${mb(out.size)}): ${out.apkPath}")
+                            step(BuildEvent.Kind.DONE, "APK ready (${mb(out.size)}) — tap Save to Phone (Downloads) on it in the chat to keep it")
                             saveProject(repo, null)
                             step(BuildEvent.Kind.DONE, "Done")
                             if (self) return BuildResult(true, "The new version of Arin is built on this phone.",
@@ -960,7 +959,7 @@ class BuildAgent(
                                 // or no test (it's already in Downloads).
                                 val (choice, found) = com.arin.terminal.TestTarget.choose(context, appName, out.savedName, hasSource = true)
                                 val ready = if (choice == com.arin.terminal.TestTarget.Choice.PHONE) com.arin.terminal.DeviceTest.reminder(context) else null
-                                val manual = out.savedLine + ". " + DownloadsExport.manualInstall(com.arin.terminal.DeviceTest.lastSaved)
+                                val manual = out.savedLine + ". " + DownloadsExport.manualInstall(null)
                                 if (choice == com.arin.terminal.TestTarget.Choice.GITHUB) phoneTestNote = "You chose GitHub's emulator — say \"build on github\"."
                                 else if (choice == com.arin.terminal.TestTarget.Choice.DOWNLOADS) phoneTestNote = "You chose to skip testing. $manual"
                                 else if (ready != null) phoneTestNote = ready else {
@@ -1002,7 +1001,7 @@ class BuildAgent(
                                 phoneSourceZip = zip,
                             )
                         }
-                        step(BuildEvent.Kind.DONE, "Compiled on this phone (${mb(out.size)}), saved to ${out.apkPath}. Now building on GitHub for the download links")
+                        step(BuildEvent.Kind.DONE, "Compiled on this phone (${mb(out.size)}). Now building on GitHub for the download links")
                     }
                     is LocalBuild.Outcome.Errors -> {
                         if (localRounds < (if (localOnly) maxFixRounds else baseFixRounds)) {
