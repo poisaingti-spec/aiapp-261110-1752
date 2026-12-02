@@ -16,12 +16,12 @@ import java.util.Date
 import java.util.Locale
 
 /**
- * Saves a signed APK to the phone's public Download folder (/storage/emulated/0/Download/<app_name>_<YYYYMMDD_HHMMSS>.apk)
- * when the owner taps "Save to Phone (Downloads)" on its card in the chat — built APKs are only staged in Arin's own
- * storage until then. Written through MediaStore.Downloads on Android 10+ (MIME application/vnd.android.package-archive,
- * no storage permission, no EACCES), finished with IS_PENDING = 0 and a media scan so it shows at once in My Files →
- * Downloads and in Virtual Master → Import → Files. The copy is checked (it exists and is not empty) before Arin says
- * "Saved to Downloads: <name>".
+ * Every signed APK Arin builds, repacks or signs is copied to the phone's public
+ * Download folder (/storage/emulated/0/Download/<app_name>_<YYYYMMDD_HHMMSS>.apk) the moment it exists, BEFORE any adb
+ * or terminal install is tried, so a failing install can never lose it. Written through MediaStore.Downloads on
+ * Android 10+ (no storage permission, no EACCES), finished with IS_PENDING = 0 and a media scan so it shows at once in
+ * My Files → Downloads and in Virtual Master → Import → Files. The copy is checked (it exists and is not empty) before
+ * Arin says "Saved to Downloads: <name>".
  */
 object DownloadsExport {
     const val APK_MIME = "application/vnd.android.package-archive"
@@ -141,14 +141,21 @@ object DownloadsExport {
         else File(s.path).length() > 0
     }.getOrDefault(false)
 
+    /** "name (12.3 MB)". */
+    fun describe(f: File): String = f.name + " (" + String.format(Locale.US, "%.1f MB", f.length() / 1_048_576.0) + ")"
+
+    /**
+     * Ask web on, an attached APK rebuilt: it's staged in Arin until the owner taps "Save to Phone (Downloads)" on its
+     * card — how to get it onto the phone and install it.
+     */
+    fun manualInstallStaged(): String =
+        "Tap Save to Phone (Downloads) on the APK card in the chat, then install it: open My Files → Downloads → tap the " +
+            "APK → Install (if asked, allow \"Install unknown apps\" for My Files). In Virtual Master: Import → Files → Downloads."
+
     /** How to install a saved APK by hand (used when adb or the phone terminal can't). */
     fun manualInstall(s: Saved?): String {
         val n = s?.name ?: "the APK"
-        val first = if (s == null) "Tap Save to Phone (Downloads) on the APK card in the chat, then install" else "Install"
-        return "$first it by hand: open My Files → Downloads → tap $n → Install (if asked, allow \"Install unknown apps\" for " +
+        return "Install it by hand: open My Files → Downloads → tap $n → Install (if asked, allow \"Install unknown apps\" for " +
             "My Files). In Virtual Master: Import → Files → Downloads → $n."
     }
-
-    /** "name (12.3 MB)". */
-    fun describe(f: File): String = f.name + " (" + String.format(Locale.US, "%.1f MB", f.length() / 1_048_576.0) + ")"
 }

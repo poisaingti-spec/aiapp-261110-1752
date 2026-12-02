@@ -57,6 +57,11 @@ class AdbGuard(private val max: Int = MAX_TRIES) {
         /** True for a command that produces a signed APK (rebuild-sign.sh, apksigner sign, Gradle assemble, arin-build). */
         fun signs(cmd: String) = signs.containsMatchIn(cmd)
 
+        private val repacks = Regex("""(?:^|[\s;&|(/])(rebuild-sign\.sh|apksigner\s+sign|uber-apk-signer|apktool\s+b\b|apkeditor\s+b\b)""")
+
+        /** True for a command that rebuilds / re-signs an attached APK (not a source build such as Gradle or arin-build). */
+        fun repacks(cmd: String) = repacks.containsMatchIn(cmd)
+
         /** No device to install on: "adb devices" lists none online, or adb says offline / unauthorized / no device. */
         fun noDevice(kind: String, output: String): Boolean {
             if (Regex("""(?i)no devices/emulators found|device offline|device unauthorized|device '.*' not found|failed to connect|cannot connect|connection refused|unable to connect|failed: |error: closed""").containsMatchIn(output)) return true

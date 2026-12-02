@@ -756,11 +756,10 @@ object Shell {
                 "(APKEditor, no aapt2 needed; a folder made by apktool d is rebuilt with apktool) and signs (uber-apk-signer), printing the " +
                 "finished signed APK path on its last line. Run it again after every fix; a changed file or a different command " +
                 "lets a failed rebuild run again. The person can install that APK from the Rebuild & install button, " +
-                "or you can tell them the path. Arin keeps every signed APK inside the app and shows it on a card " +
-                "in the chat; the person saves it to the phone's Download folder with its Save to Phone (Downloads) button " +
-                "(don't copy it there yourself). adb pair / connect / install get at most " +
-                "${AdbGuard.MAX_TRIES} failed tries per task — after that, stop and tell the person to save it with that " +
-                "button and install it from Downloads by hand. Re-signed APKs carry Arin's key, so if the original app is installed it must be " +
+                "or you can tell them the path. Arin saves every signed APK to the phone's Download folder by itself " +
+                "(<app_name>_<YYYYMMDD_HHMMSS>.apk) before anything installs it; adb pair / connect / install get at most " +
+                "${AdbGuard.MAX_TRIES} failed tries per task — after that, stop and tell the person to install it from " +
+                "Downloads by hand. Re-signed APKs carry Arin's key, so if the original app is installed it must be " +
                 "uninstalled first (an APK signed by someone else's key can't be updated in place)."
         } else {
             "Termux on Android (${System.getProperty("os.arch")}, no root), home ~ = ${Termux.HOME}. Install packages with pkg install -y."

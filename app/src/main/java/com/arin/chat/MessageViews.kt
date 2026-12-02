@@ -156,8 +156,22 @@ fun ArinMessage(
                     }
                 }
             }
-            // A built APK: staged in Arin until "Save to Phone (Downloads)" is tapped; then Install APK.
-            if (message.apkPath.isNotBlank()) ApkCard(message.apkPath)
+            // Ask web on, an attached APK rebuilt: staged in Arin until "Save to Phone (Downloads)" is tapped on its card.
+            if (message.apkPath.contains("/" + ChatViewModel.STAGED_APKS + "/")) ApkCard(message.apkPath)
+            else if (message.apkPath.isNotBlank()) {
+                val apkCtx = LocalContext.current
+                val apkFile = remember(message.apkPath) { java.io.File(message.apkPath) }
+                fun gone() = android.widget.Toast.makeText(apkCtx,
+                    "That APK was cleaned up — rebuild it to get a fresh copy.", android.widget.Toast.LENGTH_LONG).show()
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 8.dp)) {
+                    androidx.compose.material3.Button(onClick = {
+                        if (apkFile.exists()) runCatching { com.arin.builder.ApkInstaller.install(apkCtx, apkFile) } else gone()
+                    }) { Text("📲 Install") }
+                    androidx.compose.material3.OutlinedButton(onClick = {
+                        if (apkFile.exists()) runCatching { com.arin.builder.ApkInstaller.share(apkCtx, apkFile) } else gone()
+                    }) { Text("Share / Save") }
+                }
+            }
             if (onResume != null || onStartOver != null) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 6.dp)) {
                     if (onResume != null) androidx.compose.material3.Button(onClick = onResume) { Text("Resume") }

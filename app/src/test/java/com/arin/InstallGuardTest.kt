@@ -58,6 +58,9 @@ class AdbGuardTest {
         assertTrue(AdbGuard.signs("apksigner sign --ks k.jks out.apk"))
         assertTrue(AdbGuard.signs("./gradlew assembleDebug"))
         assertFalse(AdbGuard.signs("ls *.apk"))
+        assertTrue("rebuilding an attached APK", AdbGuard.repacks("bash /root/.arin/rebuild-sign.sh /root/files/rea/castle"))
+        assertFalse("a source build is not a repack", AdbGuard.repacks("./gradlew assembleDebug"))
+        assertFalse(AdbGuard.repacks("arin-build /root/projects/app"))
     }
 
     @Test fun installFailureIsItsOwnResult() =
