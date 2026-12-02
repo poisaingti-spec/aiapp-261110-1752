@@ -90,9 +90,27 @@ if [ -d "$IN" ]; then
       say "Using native aapt2: $("$A2" version 2>/dev/null | head -1)"
       # A leftover build folder from the failed run can hold half-compiled resources: start clean.
       rm -rf "$IN/build"
+      SRC="$IN"
+      # Apps built with Android's inline vector drawables have generated resources named like '$avd_hide_password__0'.
+      # apktool decodes them as files with a '$' in the name, and aapt2 refuses them ("invalid entry name"). Rename them
+      # (and every reference to them) in a work copy — your decoded folder is not changed — keeping their resource IDs.
+      dollar=$(find "$IN/res" -type f -name '$*' 2>/dev/null | head -1)
+      if [ -n "$dollar" ]; then
+        say "Renaming generated '\$' resources aapt2 can't compile (in a work copy)…"
+        SRC="$work/src"
+        cp -al "$IN" "$SRC" 2>/dev/null || cp -a "$IN" "$SRC" || die "Couldn't copy $IN (is the phone out of space?)"
+        rm -rf "$SRC/res" "$SRC/build"
+        cp -a "$IN/res" "$SRC/res" || die "Couldn't copy $IN/res (is the phone out of space?)"
+        find "$SRC/res" -type f -name '$*' | sed 's#.*/\$##; s#\.[^.]*$##' | sort -u > "$work/dollar.txt"
+        find "$SRC/res" -type f -name '$*' | while IFS= read -r f; do
+          mv -f "$f" "$(dirname "$f")/arin_dollar_$(basename "$f" | cut -c2-)"
+        done
+        awk '{print "s/\\$" $0 "\\b/arin_dollar_" $0 "/g"}' "$work/dollar.txt" > "$work/dollar.sed"
+        grep -rlF '$' "$SRC/res" --include='*.xml' 2>/dev/null | while IFS= read -r x; do sed -i -f "$work/dollar.sed" "$x"; done
+      fi
       # The native aapt2 is an Android (bionic) program: it looks for Android's time-zone file, which Linux doesn't have,
       # and prints "couldn't find any tzdata when looking for Asia/Kolkata". An empty TZ means UTC with no file lookup.
-      if ! TZ= J -jar "$TOOLS/apktool.jar" b --aapt "$A2" -f -o "$built" "$IN" 2>&1 | tee "$work/apktool.log" >&2; then
+      if ! TZ= J -jar "$TOOLS/apktool.jar" b --aapt "$A2" -f -o "$built" "$SRC" 2>&1 | tee "$work/apktool.log" >&2; then
         # aapt2's own reason (apktool only says "exit code = 1").
         why=$(grep -E 'error:|: error|E/|invalid|not found' "$work/apktool.log" | grep -v 'BrutException' | head -3 | tr '\n' ' ' | cut -c1-260)
         # Big / obfuscated apps often have resources aapt2 refuses to recompile even when nobody touched them.
