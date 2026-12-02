@@ -73,6 +73,8 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
      * has its own, so several chats can think, code and run commands at the same time; switching chats doesn't stop them.
      */
     inner class Run(val chat: String, val chatTitle: String, val base: List<Message>) {
+        /** When this reply (task) started: an APK built after this is one this task made. */
+        val started = System.currentTimeMillis()
         /** How often this reply asked a Web AI site (web-ask: at most WebAsk.MAX_ASKS). */
         var webAsks = 0
         /** How often this reply was sent back for skipping the Web AI site (Ask web on; at most twice). */
@@ -4887,14 +4889,21 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
      * nothing; its APK card's Save to Phone (Downloads) button can still save it.
      */
     private fun saveWhenFinished(run: Run, finished: Boolean) {
-        val apk = run.stagedApks.lastOrNull() ?: return
         val app = getApplication<Application>()
-        if (!finished) {
-            postToBuildChat(run.chat.takeIf { it != TEMP_CHAT }, Message(fromUser = false, text = "ℹ️ The task didn't finish, so " +
-                "**${apk.name}** was NOT saved to your Download folder. Tap **Save to Phone (Downloads)** on its card if you want it anyway."), null, "")
-            return
-        }
+        // An attached-APK task: one that built an APK, or a chat with an APK attached.
+        val inputs = run.base.flatMap { it.attachments }.map { it.name }
+            .filter { Regex("(?i)\\.(apk|apks|xapk|apkm)$").containsMatchIn(it) }
+        if (!askWeb || (run.stagedApks.isEmpty() && inputs.isEmpty())) return
         ArinApp.scope.launch {
+            // The final APK: whatever this task built last — also when its build step wasn't recognised (REA tools, a
+            // worker's command, a rebuild that printed no path): the newest APK made in Arin's Linux since the task began.
+            val apk = withContext(Dispatchers.IO) { finalApk(run, inputs) } ?: return@launch
+            if (!finished) {
+                postToBuildChat(run.chat.takeIf { it != TEMP_CHAT }, Message(fromUser = false, apkPath = apk.absolutePath, text =
+                    "ℹ️ The task didn't finish, so **${apk.name}** was NOT saved to your Download folder. Tap **Save to Phone " +
+                    "(Downloads)** below if you want it anyway."), null, "")
+                return@launch
+            }
             val r = withContext(Dispatchers.IO) { runCatching { com.arin.builder.DownloadsExport.save(app, apk, fileName = apk.name) } }
             r.getOrNull()?.let { com.arin.builder.DownloadsExport.record(app, apk, it); com.arin.terminal.DeviceTest.lastSaved = it }
             // Saved: the updated APK is kept ONLY in the Download folder — Arin's own staged copies of this task go.
@@ -4906,9 +4915,29 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
             } ?: ("⚠️ **Couldn't save ${apk.name} to your Download folder:** " +
                 (r.exceptionOrNull()?.let { it.message ?: it.javaClass.simpleName }.orEmpty()) +
                 ". It is NOT in Downloads — tap **Save to Phone (Downloads)** on its card to try again.")
-            postToBuildChat(run.chat.takeIf { it != TEMP_CHAT }, Message(fromUser = false, text = text), null, "")
+            postToBuildChat(run.chat.takeIf { it != TEMP_CHAT }, Message(fromUser = false, text = text,
+                apkPath = if (run.apkPath.isBlank() || run.apkPath != apk.absolutePath) apk.absolutePath else ""), null, "")
             notice = r.getOrNull()?.line ?: "Couldn't save ${apk.name} to Downloads."
         }
+    }
+
+    /**
+     * The APK this task finished with, staged in Arin: the newest APK built in Arin's Linux since the task started (not
+     * one of the attached originals), else the last one staged during the task. null when it built none.
+     */
+    private fun finalApk(run: Run, inputs: List<String>): java.io.File? {
+        val app = getApplication<Application>()
+        val built = com.arin.terminal.AdbGuard.newestApk(app, System.currentTimeMillis() - run.started + 5_000)
+            ?.takeIf { f -> f.name !in inputs && f.lastModified() >= run.started - 5_000 &&
+                runCatching { java.util.zip.ZipFile(f).use { it.getEntry("AndroidManifest.xml") != null } }.getOrDefault(false) }
+        val last = run.stagedApks.lastOrNull()
+        if (built == null) return last
+        // Already staged under the same name (from the same build)? Use that copy.
+        if (last != null && last.name == built.name && last.length() == built.length()) return last
+        return runCatching {
+            java.io.File(stagingDir(), built.name).also { built.copyTo(it, overwrite = true) }
+                .also { f -> run.stagedApks.removeAll { it.absolutePath == f.absolutePath }; run.stagedApks += f }
+        }.getOrNull() ?: last
     }
 
     /** The APKs an install command [cmd] (run in [workDir]) names, saved to Downloads before it runs. */

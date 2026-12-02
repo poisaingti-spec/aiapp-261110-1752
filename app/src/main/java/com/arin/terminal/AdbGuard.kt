@@ -95,7 +95,9 @@ class AdbGuard(private val max: Int = MAX_TRIES) {
         fun apkArgs(cmd: String): List<String> = apkArg.findAll(cmd).map { it.groupValues[1] }.distinct().toList()
 
         /** APK paths a build or signing command printed (its finished APK is usually the last one). */
-        fun printedApks(output: String): List<String> = outApk.findAll(output).map { it.groupValues[1] }.distinct().toList()
+        fun printedApks(output: String): List<String> =
+            // JSON tool results (REA) write "/" as "\/": read those paths too.
+            outApk.findAll(output.replace("\\/", "/")).map { it.groupValues[1] }.distinct().toList()
 
         /**
          * The phone-side file for [path] in Arin's Linux (relative paths are from [workDir]); null when it isn't a

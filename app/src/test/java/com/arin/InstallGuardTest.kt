@@ -54,6 +54,8 @@ class AdbGuardTest {
         assertEquals(listOf("build/app.apk"), AdbGuard.apkArgs("adb install build/app.apk && echo ok"))
         assertEquals(listOf("/root/projects/x/app/build/outputs/apk/debug/app-debug.apk"),
             AdbGuard.printedApks("BUILD SUCCESSFUL\nARIN_APK=/root/projects/x/app/build/outputs/apk/debug/app-debug.apk\n"))
+        assertEquals("REA's JSON writes / as \\/", listOf("/root/files/rea/castle/dist/castle.apk"),
+            AdbGuard.printedApks("{\"output\":\"\\/root\\/files\\/rea\\/castle\\/dist\\/castle.apk\"}"))
         assertTrue(AdbGuard.signs("bash /root/.arin/rebuild-sign.sh /root/files/rea/castle"))
         assertTrue(AdbGuard.signs("apksigner sign --ks k.jks out.apk"))
         assertTrue(AdbGuard.signs("./gradlew assembleDebug"))
