@@ -49,7 +49,14 @@ object ApkRebuild {
      * Decoded projects, newest first: everything under [PROJECTS_DIR], plus any decoded app the model put one or two
      * folders down in /root/files (it doesn't always follow the convention, and the button must still find it).
      */
-    fun projects(context: Context): List<Project> {
+    fun projects(context: Context): List<Project> =
+        decodedFolders(context).map { (path, dir) -> Project(path.removePrefix("/root/files/"), path, lastEdited(dir)) }
+            .sortedByDescending { it.modified }
+
+    /** Whether any decoded project exists — a quick check that never scans every file (safe on the main thread). */
+    fun hasProjects(context: Context): Boolean = decodedFolders(context).isNotEmpty()
+
+    private fun decodedFolders(context: Context): Map<String, File> {
         val rootfs = Linux.rootfs(context)
         val files = File(rootfs, "root/files")
         val rea = File(files, "rea")
@@ -64,8 +71,7 @@ object ApkRebuild {
                 }
             }
         }
-        return found.map { (path, dir) -> Project(path.removePrefix("/root/files/"), path, lastEdited(dir)) }
-            .sortedByDescending { it.modified }
+        return found
     }
 
     /** The most recently changed decoded project, or null if there is none yet. */

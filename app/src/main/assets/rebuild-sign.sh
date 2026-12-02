@@ -55,10 +55,42 @@ is_apk(){ [ -s "$1" ] && unzip -l "$1" 2>/dev/null | grep -q 'AndroidManifest.xm
 if [ -d "$IN" ]; then
   if [ -f "$IN/apktool.yml" ]; then
     say "Rebuilding $IN with apktool…"
-    AAPT=""; [ -x /opt/android-sdk/arin/aapt2 ] && AAPT="--aapt /opt/android-sdk/arin/aapt2"
-    if ! J -jar "$TOOLS/apktool.jar" b $AAPT -f -o "$built" "$IN" >&2; then
-      say "apktool with Arin's aapt2 failed — trying its own defaults…"
+    # apktool's own aapt2 is an x86-64 program: on an ARM phone it dies with exit code 132 (illegal instruction).
+    # So apktool always gets a native aapt2 for this CPU, fetched on the spot if the phone doesn't have one yet.
+    A2=/opt/android-sdk/arin/aapt2
+    ARCH=$(uname -m)
+    if [ "$ARCH" != "x86_64" ] && ! "$A2" version >/dev/null 2>&1; then
+      sys=$(command -v aapt2 2>/dev/null || true)
+      if [ -n "$sys" ] && "$sys" version >/dev/null 2>&1; then
+        mkdir -p "$(dirname "$A2")"; ln -sf "$sys" "$A2"
+      else
+        say "Getting a native aapt2 for $ARCH (apktool's own one can't run on this phone)…"
+        mkdir -p "$(dirname "$A2")"; rm -rf "$work/a2"; mkdir -p "$work/a2"
+        for REPO in lzhiyong/android-sdk-tools hamza72x/android-sdk-linux-arm64; do
+          URL=$(curl -fsSL "https://api.github.com/repos/$REPO/releases" 2>/dev/null | grep -o 'https://[^"]*\.\(zip\|tar\.gz\|tar\.xz\)' \
+                | grep -i "$ARCH" | grep -iv 'windows\|darwin\|macos' | head -1 || true)
+          [ -n "$URL" ] || continue
+          curl -fL --retry 3 -sS -o "$work/a2/pkg" "$URL" || continue
+          case "$URL" in *.zip) unzip -q -o "$work/a2/pkg" -d "$work/a2" ;; *) tar -xf "$work/a2/pkg" -C "$work/a2" ;; esac
+          F=$(find "$work/a2" -type f -name aapt2 | head -1)
+          [ -n "$F" ] && { cp -f "$F" "$A2"; chmod +x "$A2"; }
+          "$A2" version >/dev/null 2>&1 && break
+        done
+        if ! "$A2" version >/dev/null 2>&1; then
+          apt-get install -y --no-install-recommends aapt >/dev/null 2>&1 || { apt-get update >/dev/null 2>&1; apt-get install -y --no-install-recommends aapt >/dev/null 2>&1; } || true
+          sys=$(command -v aapt2 2>/dev/null || true)
+          [ -n "$sys" ] && "$sys" version >/dev/null 2>&1 && ln -sf "$sys" "$A2"
+        fi
+      fi
+    fi
+    if [ "$ARCH" = "x86_64" ]; then
       J -jar "$TOOLS/apktool.jar" b -f -o "$built" "$IN" >&2 || die "apktool couldn't rebuild $IN (see the messages above)."
+    else
+      "$A2" version >/dev/null 2>&1 || die "No aapt2 that runs on this phone ($ARCH) could be installed — check the internet connection and tap Resume rebuild."
+      say "Using native aapt2: $("$A2" version 2>/dev/null | head -1)"
+      # A leftover build folder from the failed run can hold half-compiled resources: start clean.
+      rm -rf "$IN/build"
+      J -jar "$TOOLS/apktool.jar" b --aapt "$A2" -f -o "$built" "$IN" >&2 || die "apktool couldn't rebuild $IN with the native aapt2 (see the messages above)."
     fi
   elif [ -f "$IN/AndroidManifest.xml" ] || [ -f "$IN/AndroidManifest.xml.json" ] || ls "$IN"/smali* >/dev/null 2>&1; then
     say "Rebuilding $IN with APKEditor…"

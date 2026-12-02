@@ -2485,7 +2485,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
     /** A <build> that is really "rebuild the APK I decoded and edited" (there is a decoded project, and it says so). */
     private fun isApkRebuildRequest(name: String, description: String): Boolean {
         val app = getApplication<Application>()
-        if (!com.arin.terminal.Linux.installed(app) || com.arin.builder.ApkRebuild.projects(app).isEmpty()) return false
+        if (!com.arin.terminal.Linux.installed(app) || !com.arin.builder.ApkRebuild.hasProjects(app)) return false
         val t = "$name\n${description.take(4_000)}"
         val rebuildWords = Regex("""(?i)\b(re-?build|re-?sign|re-?pack|decoded|apktool|apkeditor|smali|modified apk|patched apk|edited apk|verif\w* (re)?build)\b""")
         return rebuildWords.containsMatchIn(t) && (reaActive() || isRebuildChat() || Regex("""(?i)\b(apk|smali|decoded)\b""").containsMatchIn(t))
@@ -4684,7 +4684,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
             try {
                 val path = projectPath
                     ?: resumableRebuild
-                    ?: com.arin.builder.ApkRebuild.newestProject(app)?.linuxPath
+                    ?: withContext(Dispatchers.IO) { com.arin.builder.ApkRebuild.newestProject(app)?.linuxPath }
                 if (path == null) {
                     notice = "No decoded app to rebuild yet. Attach an APK and ask to decode it for editing " +
                         "(apkeditor d -i <app.apk> -o /root/files/rea/<name>), make your changes, then tap Rebuild & install."
