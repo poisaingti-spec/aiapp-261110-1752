@@ -25,12 +25,46 @@ object ApkRebuild {
 
     data class Project(val name: String, val linuxPath: String, val modified: Long)
 
-    /** Decoded projects under [PROJECTS_DIR], newest first. */
+    /** A folder that looks like a decoded app (apktool or APKEditor output), wherever the model put it. */
+    private fun looksDecoded(d: File): Boolean {
+        if (File(d, "apktool.yml").exists()) return true
+        val hasManifest = File(d, "AndroidManifest.xml").exists() || File(d, "AndroidManifest.xml.json").exists()
+        val hasParts = d.listFiles { f -> f.isDirectory && (f.name.startsWith("smali") || f.name == "res" || f.name == "root" || f.name == "resources") }
+            ?.isNotEmpty() == true
+        return hasManifest && hasParts
+    }
+
+    /** When something in the project was last edited. A folder's own time only changes when files are added or removed. */
+    private fun lastEdited(d: File): Long {
+        var m = d.lastModified()
+        var seen = 0
+        for (f in d.walkTopDown().maxDepth(6)) {
+            if (f.lastModified() > m) m = f.lastModified()
+            if (++seen >= 20_000) break
+        }
+        return m
+    }
+
+    /**
+     * Decoded projects, newest first: everything under [PROJECTS_DIR], plus any decoded app the model put one or two
+     * folders down in /root/files (it doesn't always follow the convention, and the button must still find it).
+     */
     fun projects(context: Context): List<Project> {
-        val dir = File(Linux.rootfs(context), "root/files/rea")
-        val subs = dir.listFiles { f -> f.isDirectory }?.toList().orEmpty()
-        return subs
-            .map { Project(it.name, "$PROJECTS_DIR/${it.name}", it.lastModified()) }
+        val rootfs = Linux.rootfs(context)
+        val files = File(rootfs, "root/files")
+        val rea = File(files, "rea")
+        val found = LinkedHashMap<String, File>()
+        rea.listFiles { f -> f.isDirectory }?.forEach { found["$PROJECTS_DIR/${it.name}"] = it }
+        files.listFiles { f -> f.isDirectory && f.name != "rea" && !f.name.startsWith(".") }?.forEach { top ->
+            if (looksDecoded(top)) {
+                found["/root/files/${top.name}"] = top
+            } else {
+                top.listFiles { f -> f.isDirectory && !f.name.startsWith(".") }?.forEach { sub ->
+                    if (looksDecoded(sub)) found["/root/files/${top.name}/${sub.name}"] = sub
+                }
+            }
+        }
+        return found.map { (path, dir) -> Project(path.removePrefix("/root/files/"), path, lastEdited(dir)) }
             .sortedByDescending { it.modified }
     }
 
@@ -104,7 +138,9 @@ object ApkRebuild {
             Regex("(?i)OutOfMemory|heap").containsMatchIn(why) -> "The phone ran out of memory during the rebuild"
             else -> "The rebuild tool reported an error"
         }
-        return "$plain" + (file?.let { " (in $it)" } ?: "") + ". Tool's message: $why"
+        // The rebuild helper ends a failure with one "ERROR: …" line saying which step broke; keep it in the message.
+        val step = real.lastOrNull { it.startsWith("ERROR: ") }?.removePrefix("ERROR: ")?.take(300)
+        return "$plain" + (file?.let { " (in $it)" } ?: "") + ". Tool's message: $why" + (step?.takeIf { it != why }?.let { " — $it" } ?: "")
     }
 
     /**
@@ -116,15 +152,27 @@ object ApkRebuild {
         projectLinuxPath: String,
         log: (String) -> Unit = {},
     ): File = withContext(Dispatchers.IO) {
-        if (!Linux.installed(context)) throw RebuildError("The built-in Linux isn't installed yet.")
-        val rebuildHelper = File(Linux.rootfs(context), "root/.arin/rebuild-sign.sh")
-        if (!rebuildHelper.exists()) {
-            throw RebuildError("The rebuild tools aren't installed yet. Install the Android tools in the reverse-engineering chat first.")
+        if (!Linux.installed(context)) throw RebuildError("The built-in Linux isn't installed yet. Open Settings → Linux and install it first.")
+        // The rebuild tools are installed here, the first time, instead of stopping and asking you to do it yourself.
+        val rea = File(Linux.rootfs(context), "opt/rea-android")
+        val toolsThere = File(rea, "APKEditor.jar").length() > 0 && File(rea, "uber-apk-signer.jar").length() > 0 &&
+            File(Linux.rootfs(context), "root/.arin/arin-rebuild.keystore").exists()
+        if (!toolsThere) {
+            log("Installing the rebuild tools (one time only)…")
+            val i = Linux.installAndroidTools(context, log)
+            val stillMissing = File(rea, "APKEditor.jar").length() <= 0 || File(rea, "uber-apk-signer.jar").length() <= 0
+            if (stillMissing) {
+                throw RebuildError("The rebuild tools didn't finish installing: " +
+                    (i.error ?: i.combined().lines().lastOrNull { it.isNotBlank() }.orEmpty()) +
+                    " (they download from GitHub — check the connection, then tap Resume rebuild).")
+            }
         }
-        val outLinux = "/root/files/rebuilt-signed.apk"
+        // Always the newest helper, so a fix to it reaches phones that already have the tools.
+        Linux.writeRebuildHelper(context)
+        // No output name is given: the helper names the APK after the app, so two apps never overwrite each other.
         val r = Linux.run(
             context,
-            "bash ${Linux.REBUILD_SIGN_SCRIPT} '${projectLinuxPath.replace("'", "'\\''")}' '$outLinux'",
+            "bash ${Linux.REBUILD_SIGN_SCRIPT} '${projectLinuxPath.replace("'", "'\\''")}'",
             timeoutMs = 20 * 60_000L,
             onOutput = log,
         )

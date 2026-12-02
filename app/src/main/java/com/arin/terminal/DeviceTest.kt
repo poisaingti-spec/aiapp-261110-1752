@@ -131,7 +131,10 @@ object DeviceTest {
             [ "${'$'}st" = device ] || { echo "ARIN_RESULT NEEDS_PAIRING ${'$'}st"; exit 0; }
             if adb -s ${'$'}S shell dumpsys window 2>/dev/null | grep -qE 'mDreamingLockscreen=true|isKeyguardShowing=true|mShowingLockscreen=true'; then
               echo "ARIN_RESULT NOT_READY Unlock your phone and keep the screen on, then tap \"On this phone\" again."; exit 0; fi
-            adb -s ${'$'}S install -r -t /root/.arin-test/test.apk > /tmp/arin-i.txt 2>&1 || { echo "ARIN_RESULT CRASH The APK wouldn't install: ${'$'}(tail -c 300 /tmp/arin-i.txt | tr '\n' ' ')"; exit 0; }
+            adb -s ${'$'}S install -r -t /root/.arin-test/test.apk > /tmp/arin-i.txt 2>&1 || {
+              if grep -qE 'INSTALL_FAILED_UPDATE_INCOMPATIBLE|signatures do not match|INSTALL_FAILED_VERSION_DOWNGRADE' /tmp/arin-i.txt; then
+                echo "ARIN_RESULT ERROR the original app is installed with a different signing key (or a newer version), so Android won't update it in place. Uninstall that copy, then install the rebuilt APK"; exit 0; fi
+              echo "ARIN_RESULT CRASH The APK wouldn't install: ${'$'}(tail -c 300 /tmp/arin-i.txt | tr '\n' ' ')"; exit 0; }
             adb -s ${'$'}S logcat -c >/dev/null 2>&1
             adb -s ${'$'}S shell monkey -p ${'$'}P -c android.intent.category.LAUNCHER 1 >/dev/null 2>&1
             sleep 6

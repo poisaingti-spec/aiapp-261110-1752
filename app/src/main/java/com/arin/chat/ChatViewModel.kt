@@ -3922,7 +3922,12 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                             // Where this chat's task now is (a `cd` holds for its next command); a change lets retries run again.
                             val moved = if (action == null) r.cwd?.takeIf { it != wd }?.also { setWorkDir(run.chat, it) } else null
                             if (action != null && action !is Prompt.AgentAction.Read && r.exitCode == 0) run.retries.changed()
-                            if (action == null) run.retries.record(cmd!!, wd, r.exitCode == 0, r.combined().takeLast(300))
+                            if (action == null) {
+                                run.retries.record(cmd!!, wd, r.exitCode == 0, r.combined().takeLast(300))
+                                // A file changed through the shell (sed -i, python, cp, apktool d…) is a change too: the fixed
+                                // rebuild that follows must run instead of being refused as the same failed command.
+                                if (r.exitCode == 0 && com.arin.terminal.RetryGuard.mutates(cmd)) run.retries.changed()
+                            }
                             com.arin.data.CommandRun(label, (if (saveCredits) shorten(r.combined()) else r.forModel()) + (moved?.let { "\n(working folder is now $it)" } ?: ""), r.exitCode)
                         }
                         // A search that just found nothing (grep/find exit 1, a closed pipe) is not an error: no red ✗, no research.
@@ -4634,8 +4639,11 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         refreshRebuildState()
     }
 
-    /** For the UI: show the Rebuild & install button in both the Rebuild chat and the reverse-engineering chat. */
-    val isReverseEngineering: Boolean get() = isReverseEngineeringChat() || isRebuildChat()
+    /**
+     * For the UI: show the Rebuild & install button in the Rebuild chat, the reverse-engineering chat, AND any chat
+     * where REA is switched on from the ⋮ menu (it had no button there, so an edited app could never be rebuilt).
+     */
+    val isReverseEngineering: Boolean get() = isReverseEngineeringChat() || isRebuildChat() || reaOn
 
     /** For the UI: the open chat is the Rebuild tab (change & reinstall an app). */
     val isRebuildTab: Boolean get() = isRebuildChat()
@@ -4670,6 +4678,9 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         val chat = chatId
         com.arin.ArinApp.scope.launch {
             rebuilding = true
+            // Keeps Arin (and the Java rebuild inside it) running with the screen off or another app open; without this
+            // Android may pause or kill the app mid-rebuild, which looked like "it stopped while rebuilding".
+            com.arin.app.ReplyService.hold(app, "rebuild")
             try {
                 val path = projectPath
                     ?: resumableRebuild
@@ -4695,6 +4706,14 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                 val shareable = com.arin.builder.ApkInstaller.toShareable(app, apk)
                 // ARIN-PROTECTED: test-before-handover — a rebuilt APK is tested on THIS PHONE (Wireless debugging), not GitHub;
                 // GitHub's emulator is only for Build mode (source). Needs Developer options + Wireless debugging on.
+                // ARIN-PROTECTED: task-summary in every tab — the rebuild ends with what was done, in plain English.
+                postToBuildChat(chat, Message(fromUser = false, apkPath = shareable.absolutePath,
+                    text = "✅ **Rebuilt ${apk.name}.**\n\n**Summary — what I did:** Took your edited, " +
+                    "unpacked app, packed it back into an APK and signed it so Android accepts it. I'm testing it on your phone now (result below)." +
+                    "\n\n**What to do next:** Tap **Install** below (or **Share** to save or send it). It's signed with Arin's key, so if " +
+                    "another copy of this app is installed, uninstall that one first."), null, "")
+                // The result (with its Install / Share buttons) is in the chat FIRST, so a slow or failing phone test can never
+                // hold back or lose a finished APK; the test result follows as its own message, then the installer opens.
                 notice = "Rebuilt ${apk.name}. Testing it on your phone…"
                 val pkg = runCatching { app.packageManager.getPackageArchiveInfo(shareable.absolutePath, 0)?.packageName }.getOrNull().orEmpty()
                 val test = if (pkg.isBlank()) com.arin.terminal.DeviceTest.Result(com.arin.terminal.DeviceTest.Kind.ERROR, "couldn't read the app's package name")
@@ -4705,18 +4724,13 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                 val staticChecked = "Checked another way: it's built, zip-aligned and signature-verified, so it's a valid, installable APK (just not run)."
                 val testNote = when (test.kind) {
                     com.arin.terminal.DeviceTest.Kind.PASS -> "✅ Tested on your phone: it installed, opened and didn't crash."
-                    com.arin.terminal.DeviceTest.Kind.CRASH -> "⚠️ On your phone it opened but **crashed**: ${test.detail.take(200)} You can still install it below, but it may not run."
+                    com.arin.terminal.DeviceTest.Kind.CRASH -> "⚠️ On your phone it opened but **crashed**: ${test.detail.take(200)} You can still install it above, but it may not run."
                     com.arin.terminal.DeviceTest.Kind.NOT_READY, com.arin.terminal.DeviceTest.Kind.NEEDS_PAIRING ->
                         "ℹ️ Not run on your phone yet — turn on Developer options + Wireless debugging (then rebuild) so Arin can install and open it to check it. $staticChecked"
                     com.arin.terminal.DeviceTest.Kind.ERROR -> "ℹ️ Couldn't run it on your phone (${test.detail.take(160)}). $staticChecked"
                 }
+                postToBuildChat(chat, Message(fromUser = false, text = "**Phone test of ${apk.name}:** $testNote"), null, "")
                 val opened = runCatching { com.arin.builder.ApkInstaller.install(app, shareable) }
-                // ARIN-PROTECTED: task-summary in every tab — the rebuild ends with what was done, in plain English.
-                postToBuildChat(chat, Message(fromUser = false, apkPath = shareable.absolutePath,
-                    text = "✅ **Rebuilt ${apk.name}.**\n\n$testNote\n\n**Summary — what I did:** Took your edited, " +
-                    "unpacked app, packed it back into an APK, signed it so Android accepts it, and tested it on your phone." +
-                    "\n\n**What to do next:** Tap **Install** below (or **Share** to save or send it). It's signed with Arin's key, so if " +
-                    "another copy of this app is installed, uninstall that one first."), null, "")
                 opened.exceptionOrNull()?.let { notice = "Rebuilt. Tap Install in the chat." }
             } catch (e: CancellationException) {
                 // ARIN-PROTECTED: task-summary in every tab — even when YOU stop it, always say what happened, never stop silently.
@@ -4736,6 +4750,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                     "on from where it stopped (your edits are kept), or tell me about the error and I'll fix it."), null, "")
             } finally {
                 rebuilding = false
+                com.arin.app.ReplyService.release(app, "rebuild")
             }
         }
     }
