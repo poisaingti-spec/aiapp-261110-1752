@@ -95,7 +95,9 @@ object ApkInstaller {
 
     /** Copy an APK into the app's shareable cache (so FileProvider can serve it) and return that copy. */
     fun toShareable(context: Context, apk: File): File = runCatching {
-        val dir = File(context.cacheDir, "rebuilt-apks").apply { mkdirs() }
+        // Persistent (files dir, not cache) so the chat's Install/Share keeps working later, even if the pop-up was missed
+        // or Android cleared the cache.
+        val dir = File(context.filesDir, "shared-apks").apply { mkdirs() }
         val out = File(dir, apk.name)
         if (apk.absolutePath != out.absolutePath) apk.copyTo(out, overwrite = true)
         out

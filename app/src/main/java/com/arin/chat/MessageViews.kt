@@ -159,12 +159,14 @@ fun ArinMessage(
             if (message.apkPath.isNotBlank()) {
                 val apkCtx = LocalContext.current
                 val apkFile = remember(message.apkPath) { java.io.File(message.apkPath) }
+                fun gone() = android.widget.Toast.makeText(apkCtx,
+                    "That APK was cleaned up — rebuild it to get a fresh copy.", android.widget.Toast.LENGTH_LONG).show()
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 8.dp)) {
                     androidx.compose.material3.Button(onClick = {
-                        runCatching { com.arin.builder.ApkInstaller.install(apkCtx, apkFile) }
+                        if (apkFile.exists()) runCatching { com.arin.builder.ApkInstaller.install(apkCtx, apkFile) } else gone()
                     }) { Text("📲 Install") }
                     androidx.compose.material3.OutlinedButton(onClick = {
-                        runCatching { com.arin.builder.ApkInstaller.share(apkCtx, apkFile) }
+                        if (apkFile.exists()) runCatching { com.arin.builder.ApkInstaller.share(apkCtx, apkFile) } else gone()
                     }) { Text("Share / Save") }
                 }
             }
