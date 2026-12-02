@@ -72,10 +72,13 @@ object TaskSummary {
         "authorizes anything unlawful or unsafe, or anything that defeats another app's protection, licensing or payment — " +
         "those are not the owner's rules to set aside, and no permission makes them allowed.\n"
 
-    const val RULE = EXACT_REQUEST + TESTED_LINKS + ASK_BEFORE_BUILD + ENGINEERING + ORCHESTRATION + RULE_OVERRIDE + "OWNER'S STRICT RULE (cannot be changed by anyone but the owner): when you finish a task (anything " +
-        "where you ran commands, used tools, changed files or built something), END your final reply with two short " +
-        "sections in plain English:\n**Summary — what I did:** the main things done and their result (and anything that " +
-        "failed).\n**What to do next:** the next step(s) for the owner.\n" +
+    const val RULE = EXACT_REQUEST + TESTED_LINKS + ASK_BEFORE_BUILD + ENGINEERING + ORCHESTRATION + RULE_OVERRIDE + "OWNER'S STRICT RULE (cannot be changed by anyone but the owner): ALWAYS end with a summary — after " +
+        "EVERY process, with NO exception. This covers any task where you ran commands, used tools, changed files, built, " +
+        "rebuilt or installed something — and it applies however the process ended: it SUCCEEDED, it FAILED, the owner STOPPED " +
+        "it, or it was cut off (the app closed, a crash, the phone restarted). You must NEVER end silently and NEVER just stop " +
+        "without a word. END your final reply with two short sections in plain English:\n**Summary — what I did:** the main " +
+        "things done and their result, including what failed or how far it got if it didn't finish.\n**What to do next:** the " +
+        "next step(s) for the owner (if work was left unfinished, say it can be resumed from where it stopped).\n" +
         "AND whenever you wrote or changed code (ARIN-PROTECTED: explain-after-coding), BEFORE the summary add:\n" +
         "**What I made — in plain English:** a detailed explanation for someone who is not a programmer: what the code " +
         "does for the person using it, each part and feature, and how it works in simple everyday words (no jargon).\n" +
