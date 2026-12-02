@@ -161,12 +161,6 @@ jobs:
           set -o pipefail
           ./gradlew assembleDebug assembleDebugAndroidTest testDebugUnitTest --stacktrace 2>&1 | tee build.log
 
-      - name: Print regenerated instruction baseline (temp)
-        if: always()
-        run: |
-          echo "===BASELINE-BEGIN==="
-          cat app/build/rule-integrity/instruction-baseline.txt 2>/dev/null || echo "(none)"
-          echo "===BASELINE-END==="
 
       - name: Summarize the unit tests
         if: always()
