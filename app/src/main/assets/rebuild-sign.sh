@@ -91,21 +91,35 @@ if [ -d "$IN" ]; then
       # A leftover build folder from the failed run can hold half-compiled resources: start clean.
       rm -rf "$IN/build"
       SRC="$IN"
+      # A full, real copy (never hard links: in the built-in Linux, PRoot fakes hard links by renaming the original file to
+      # .proot.l2s.* and leaving a link in its place — that changed the decoded folder and made apktool warn
+      # "Unknown file type, ignoring … .proot.l2s…"). Links are followed and PRoot's .proot.l2s.* files are left out.
+      clean_copy(){
+        rm -rf "$2"
+        cp -rL "$1" "$2" || die "Couldn't copy $1 (is the phone out of space?)"
+        find "$2" -name '.proot.l2s.*' -exec rm -f {} + 2>/dev/null
+        rm -rf "$2/build"
+      }
+      # An earlier rebuild may have left PRoot's .proot.l2s.* files in the decoded folder: build from a clean copy then.
+      if find "$IN" -name '.proot.l2s.*' -print -quit 2>/dev/null | grep -q .; then
+        say "Building from a clean copy (leaving out PRoot's .proot.l2s files)…"
+        SRC="$work/src"; clean_copy "$IN" "$SRC"
+      fi
       # Apps built with Android's inline vector drawables have generated resources named like '$avd_hide_password__0'.
       # apktool decodes them as files with a '$' in the name, and aapt2 refuses them ("invalid entry name"). Rename them
       # (and every reference to them) in a work copy — your decoded folder is not changed — keeping their resource IDs.
-      dollar=$(find "$IN/res" -type f -name '$*' 2>/dev/null | head -1)
-      if [ -n "$dollar" ]; then
-        say "Renaming generated '\$' resources aapt2 can't compile (in a work copy)…"
+      # The names can be files (res/drawable/$x.xml) and/or entries in res/values*/*.xml (public.xml: name="$x"): find both.
+      { find "$IN/res" -type f -name '$*' 2>/dev/null | sed 's#.*/\$##; s#\.[^.]*$##'
+        grep -rhoE 'name="\$[A-Za-z0-9_.]+"' "$IN/res" --include='*.xml' 2>/dev/null | sed 's#^name="\$##; s#"$##'
+      } | grep -E '^[A-Za-z0-9_.]+$' | sort -u > "$work/dollar.txt"
+      if [ -s "$work/dollar.txt" ]; then
+        say "Renaming $(wc -l < "$work/dollar.txt") generated '\$' resources aapt2 can't compile (in a work copy)…"
         SRC="$work/src"
-        cp -al "$IN" "$SRC" 2>/dev/null || cp -a "$IN" "$SRC" || die "Couldn't copy $IN (is the phone out of space?)"
-        rm -rf "$SRC/res" "$SRC/build"
-        cp -a "$IN/res" "$SRC/res" || die "Couldn't copy $IN/res (is the phone out of space?)"
-        find "$SRC/res" -type f -name '$*' | sed 's#.*/\$##; s#\.[^.]*$##' | sort -u > "$work/dollar.txt"
+        clean_copy "$IN" "$SRC"
         find "$SRC/res" -type f -name '$*' | while IFS= read -r f; do
           mv -f "$f" "$(dirname "$f")/arin_dollar_$(basename "$f" | cut -c2-)"
         done
-        awk '{print "s/\\$" $0 "\\b/arin_dollar_" $0 "/g"}' "$work/dollar.txt" > "$work/dollar.sed"
+        awk '{n=$0; gsub(/\./,"\\.",n); print "s/\\$" n "\\b/arin_dollar_" $0 "/g"}' "$work/dollar.txt" > "$work/dollar.sed"
         grep -rlF '$' "$SRC/res" --include='*.xml' 2>/dev/null | while IFS= read -r x; do sed -i -f "$work/dollar.sed" "$x"; done
       fi
       # The native aapt2 is an Android (bionic) program: it looks for Android's time-zone file, which Linux doesn't have,
@@ -129,7 +143,7 @@ if [ -d "$IN" ]; then
         [ -n "$orig" ] || die "aapt2 couldn't compile the app's resources: ${why:-see the messages above}. To rebuild without recompiling them, put the original ${orig_name:-APK} in /root/files and tap Resume rebuild."
         say "aapt2 couldn't recompile the resources (${why:-unknown reason}). They weren't edited, so keeping the original ones from $orig and rebuilding only the code…"
         raw="$work/raw"
-        cp -al "$IN" "$raw" 2>/dev/null || cp -a "$IN" "$raw" || die "Couldn't copy $IN (is the phone out of space?)"
+        clean_copy "$IN" "$raw"
         rm -rf "$raw/res" "$raw/build" "$raw/AndroidManifest.xml" "$raw/resources.arsc"
         (cd "$raw" && unzip -q -o "$orig" 'resources.arsc' 'AndroidManifest.xml' 'res/*' 2>/dev/null) || true
         [ -f "$raw/resources.arsc" ] && [ -f "$raw/AndroidManifest.xml" ] || die "The original APK $orig has no resources.arsc/AndroidManifest.xml to reuse."
