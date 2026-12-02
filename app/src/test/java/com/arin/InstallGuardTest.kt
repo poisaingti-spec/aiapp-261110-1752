@@ -100,3 +100,34 @@ class StreamTextTest {
     @Test fun cleanRemovesAttributeTags() =
         assertEquals("Answer", ThinkFilter.clean("<think id=\"_1\">plan</think>Answer"))
 }
+
+/** Tool calls in a model's own format (DeepSeek DSML, Qwen) still run, and never show as text. */
+class WireCallTest {
+    private val dsml = "178 classes are missing. Let me confirm exactly.\n<｜DSML｜function_calls>\n<｜DSML｜invoke name=\"run\">\n" +
+        "<｜DSML｜parameter name=\"command\" string=\"true\">find /root/files/rea/app -name '*.smali' | wc -l</｜DSML｜parameter>\n" +
+        "</｜DSML｜invoke>\n</｜DSML｜function_calls>"
+
+    @Test fun dsmlRunCommandIsRead() =
+        assertEquals("find /root/files/rea/app -name '*.smali' | wc -l", com.arin.llm.Prompt.command(dsml))
+
+    @Test fun asciiBarsAndOtherNamesWork() {
+        assertEquals("ls -la /root", com.arin.llm.Prompt.command("<|DSML|invoke name=\"bash\"><|DSML|parameter name=\"cmd\">ls -la /root</|DSML|parameter></|DSML|invoke>"))
+        assertEquals("echo hi", com.arin.llm.Prompt.command("<function=execute_command>\n<parameter=command>\necho hi\n</parameter>\n</function>"))
+    }
+
+    @Test fun noMarkerIsShown() {
+        val shown = com.arin.llm.Prompt.clean(dsml)
+        assertEquals("178 classes are missing. Let me confirm exactly.", shown.trim())
+        assertEquals("Let me check.", com.arin.llm.Prompt.clean("Let me check. ｜DSML｜ parameter>").trim())
+    }
+
+    @Test fun unreadCallsAreNoticed() {
+        assertTrue(com.arin.llm.Prompt.hasUnreadToolCall("text ｜DSML｜ parameter>"))
+        assertFalse(com.arin.llm.Prompt.hasUnreadToolCall("All done. **Summary — what I did:** fixed it."))
+    }
+
+    @Test fun signOffIsNotUnfinished() {
+        assertFalse(com.arin.llm.Prompt.looksUnfinished("Everything is fixed and tested. Let me know if you want more changes."))
+        assertTrue(com.arin.llm.Prompt.looksUnfinished("178 classes are missing. Let me confirm exactly."))
+    }
+}

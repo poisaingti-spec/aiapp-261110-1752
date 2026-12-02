@@ -3495,6 +3495,8 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
             var webSteps = 0
             var nudges = 0
             var buildNudges = 0
+            /** Replies sent back because their tool call was in a format Arin can't run (at most twice). */
+            var wireNudges = 0
             var researchNudges = 0
             var stopped = false
             var failStreak = 0
@@ -4299,8 +4301,24 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                             run.liveText = ""
                             continue
                         }
-                        // Stopped mid-task ("fixing it by…:" with no command)? Ask the model to carry on.
-                        if (working && nudges < 3 && (useTerminal || com.arin.mcp.Mcp.connected(activeNames).isNotEmpty()) && Prompt.looksUnfinished(full)) {
+                        // A tool call in the model's own function-call format (DeepSeek "｜DSML｜invoke…", Qwen <function=…>) that
+                        // Arin couldn't read: nothing ran, so the reply would just stop. Send it back to resend it properly.
+                        if (wireNudges < 2 && Prompt.hasUnreadToolCall(full)) {
+                            wireNudges++
+                            turns += Turn(false, full)
+                            turns += Turn(
+                                true,
+                                "Your last step was written in a function-call format (DSML / invoke / function_calls) that Arin can't " +
+                                    "run, so NOTHING ran. Never use that format. Send the step again in Arin's format, as the last thing " +
+                                    "in your reply: <run>the exact command</run> (or <write path=\"…\">…</write>, <read path=\"…\"/>, " +
+                                    "<edit …>). If the task is finished, give the final answer instead, ending with **Summary — what I did:** " +
+                                    "and **What to do next:**.",
+                            )
+                            run.liveText = ""
+                            continue
+                        }
+                        // Stopped mid-task ("fixing it by…:", "Let me confirm exactly." with no command)? Ask the model to carry on.
+                        if ((working || useTerminal) && nudges < 3 && (useTerminal || com.arin.mcp.Mcp.connected(activeNames).isNotEmpty()) && Prompt.looksUnfinished(full)) {
                             nudges++
                             turns += Turn(false, full)
                             turns += Turn(
@@ -4371,6 +4389,12 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                 // ARIN-PROTECTED: task-summary in every tab — after a task, what was done and what to do next (Arin adds it if missing).
                 ran.filter { it.kind != "steer" && it.ran }.let { steps ->
                     answer = com.arin.selffix.TaskSummary.ensure(answer, steps.map { it.command }, steps.lastOrNull()?.exitCode.let { it != null && it != 0 })
+                }
+                // Never end on a step that didn't run, without a word: say so, and what to do (it's never shown as done).
+                if (failure == null && !stopped && Prompt.hasUnreadToolCall(answer) && !com.arin.selffix.TaskSummary.hasSummary(answer)) {
+                    answer = answer.trimEnd() + "\n\n**Summary — what I did:** I tried to run the next step, but the model wrote it in a " +
+                        "format Arin can't run (even after being asked twice to resend it), so that step did NOT run." +
+                        "\n\n**What to do next:** Say **carry on** to try again, or pick another model."
                 }
             }
             fun finish() {

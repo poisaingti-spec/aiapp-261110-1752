@@ -229,18 +229,92 @@ object Prompt {
         """<\s*[|｜]?\s*(?:DSML\s*[|｜]\s*)?invoke\b(?:[^<>"']|"[^"]*"|'[^']*')*>[\s\S]*?(?:</\s*[|｜]?\s*(?:DSML\s*[|｜]\s*)?invoke\s*>|\z)""",
         RegexOption.IGNORE_CASE,
     )
+    /** A leftover piece of a DSML tag, with or without its "<" / "</" and ">". */
+    private val dsmlLeftover = Regex("""<?\s*/?\s*[|｜]\s*DSML\s*[|｜]\s*[\w:-]*(?:\s+[^<>\n]*)?>?""", RegexOption.IGNORE_CASE)
     /** A wire-format tag still being written at the very end of a streamed reply (no ">" yet): hidden until it's whole. */
     private val wireTail = Regex("""<\s*/?\s*[|｜]?\s*(?:DSML\s*[|｜]\s*)?(?:invoke|parameter|function|tool_calls?|antml:[\w-]*)\b[^<>]*$""", RegexOption.IGNORE_CASE)
 
+    // ---- Tool calls written in a model's own function-call format (DeepSeek DSML, Qwen, JSON) ----
+
+    /** A tool call written in a function-call format: its name, named parameters, and the raw body. */
+    data class WireCall(val name: String, val params: Map<String, String>, val body: String)
+
+    private const val DSML = """(?:[|｜]\s*DSML\s*[|｜]\s*)?"""
+    /** <｜DSML｜invoke name="run"> … </｜DSML｜invoke> (also with "|", without the "<", or still arriving). */
+    private val wireInvoke = Regex(
+        """<?\s*$DSML(?:invoke|tool_call)\s+name\s*=\s*["']([A-Za-z_][\w.-]*)["'][^>]*>([\s\S]*?)(?:<?\s*/\s*$DSML(?:invoke|tool_call)\s*>|(?=<?\s*$DSML(?:invoke|tool_call)\s+name)|\z)""",
+        RegexOption.IGNORE_CASE,
+    )
+    /** <｜DSML｜parameter name="command" string="true">ls</｜DSML｜parameter> */
+    private val wireParam = Regex(
+        """<?\s*${DSML}parameter\s+name\s*=\s*["']([\w.-]+)["'][^>]*>([\s\S]*?)(?:<?\s*/\s*${DSML}parameter\s*>|(?=<?\s*${DSML}parameter\s+name)|(?=<?\s*/\s*$DSML(?:invoke|tool_call)\s*>)|\z)""",
+        RegexOption.IGNORE_CASE,
+    )
+    /** Qwen style: <function=run><parameter=command>ls</parameter></function> */
+    private val qwenFunction = Regex("""<function=([\w.-]+)>([\s\S]*?)(?:</function>|\z)""")
+    private val qwenParam = Regex("""<parameter=([\w.-]+)>([\s\S]*?)(?:</parameter>|(?=<parameter=)|\z)""")
+    /** JSON style: <tool_call>{"name": "run", "arguments": {"command": "ls"}}</tool_call> */
+    private val jsonCall = Regex("""<tool_call>\s*(\{[\s\S]*?\})\s*</tool_call>""")
+
+    /** Names models use for "run a terminal command". */
+    private val runNames = setOf(
+        "run", "bash", "shell", "sh", "exec", "execute", "execute_command", "run_command", "run_shell", "shell_command",
+        "terminal", "cmd", "command", "run_terminal_cmd", "run_terminal_command",
+    )
+    private val commandKeys = listOf("command", "cmd", "script", "commands", "code", "input", "shell")
+
+    /** Every function-call-format tool call in [reply], in order. */
+    fun wireCalls(reply: String): List<WireCall> {
+        val out = mutableListOf<Pair<Int, WireCall>>()
+        wireInvoke.findAll(reply).forEach { m ->
+            val body = m.groupValues[2]
+            val params = wireParam.findAll(body).associate { it.groupValues[1].lowercase() to it.groupValues[2].trim() }
+            out += m.range.first to WireCall(m.groupValues[1], params, body)
+        }
+        qwenFunction.findAll(reply).forEach { m ->
+            val params = qwenParam.findAll(m.groupValues[2]).associate { it.groupValues[1].lowercase() to it.groupValues[2].trim() }
+            out += m.range.first to WireCall(m.groupValues[1], params, m.groupValues[2])
+        }
+        jsonCall.findAll(reply).forEach { m ->
+            runCatching {
+                val o = kotlinx.serialization.json.Json.parseToJsonElement(m.groupValues[1]) as kotlinx.serialization.json.JsonObject
+                val name = (o["name"] as? kotlinx.serialization.json.JsonPrimitive)?.content ?: return@runCatching
+                val args = o["arguments"] ?: o["parameters"] ?: o["args"]
+                val argsObj = when (args) {
+                    is kotlinx.serialization.json.JsonObject -> args
+                    is kotlinx.serialization.json.JsonPrimitive -> runCatching { kotlinx.serialization.json.Json.parseToJsonElement(args.content) as kotlinx.serialization.json.JsonObject }.getOrNull()
+                    else -> null
+                }
+                val params = argsObj?.mapValues { (_, v) -> (v as? kotlinx.serialization.json.JsonPrimitive)?.content ?: v.toString() }
+                    ?.mapKeys { it.key.lowercase() }.orEmpty()
+                out += m.range.first to WireCall(name, params, args?.toString().orEmpty())
+            }
+        }
+        return out.sortedBy { it.first }.map { it.second }
+    }
+
+    /** A call's command: its command parameter, else its body with the format's tags taken out. */
+    private fun commandOf(c: WireCall): String? =
+        (commandKeys.firstNotNullOfOrNull { k -> c.params[k]?.takeIf { it.isNotBlank() } }
+            ?: c.body.replace(wireParam, "\$2").replace(qwenParam, "\$2").replace(dsmlTag, "").replace(specialToken, ""))
+            .trim().removeSurrounding("```").trim().takeIf { it.isNotEmpty() }
+
     /** A run command written in the function-call format, if any (used when <run> wasn't found). */
     private fun invokedRun(reply: String): String? =
-        invokeTag.findAll(reply).firstOrNull { it.groupValues[1].equals("run", true) || it.groupValues[1].equals("bash", true) || it.groupValues[1].equals("shell", true) }
-            ?.groupValues?.get(2)?.trim()?.takeIf { it.isNotEmpty() }
+        wireCalls(reply).firstOrNull { it.name.lowercase() in runNames }?.let { commandOf(it) }
 
-    /** A tool call written in the function-call format, if any. */
+    /** A tool call written in the function-call format, if any (its parameters as JSON). */
     private fun invokedTool(reply: String): Pair<String, String>? =
-        invokeTag.findAll(reply).firstOrNull { it.groupValues[1].lowercase() !in setOf("run", "bash", "shell") }
-            ?.let { it.groupValues[1].trim() to it.groupValues[2].trim() }
+        wireCalls(reply).firstOrNull { it.name.lowercase() !in runNames }?.let { c ->
+            c.name to if (c.params.isEmpty()) c.body.trim()
+            else kotlinx.serialization.json.JsonObject(c.params.mapValues { kotlinx.serialization.json.JsonPrimitive(it.value) }).toString()
+        }
+
+    /** Loose leftovers of a function-call format (｜DSML｜…, invoke name=, function_calls, <tool_call>, <function=…>). */
+    private val wireMarker = Regex("""(?i)[|｜]\s*DSML\s*[|｜]|\binvoke\s+name\s*=|function_calls|<tool_call>|<function=[\w.-]+>|<[|｜]\s*tool""")
+
+    /** True when [reply] contains a tool call in a format Arin couldn't run (so nothing ran). */
+    fun hasUnreadToolCall(reply: String): Boolean = wireMarker.containsMatchIn(reply)
 
     private val searchTag = Regex("""^\s*<search>(.{1,200}?)</search>""", RegexOption.DOT_MATCHES_ALL)
 
@@ -583,8 +657,11 @@ object Prompt {
         if (t.endsWith("?")) return false
         if (t.count { it == '`' } >= 3 && t.split("```").size % 2 == 0) return true // code block left open
         val tail = t.takeLast(300)
+        val last = tail.substringAfterLast("\n\n")
+        // "Let me know…", "I'll be here" are sign-offs, not a promised next step.
+        if (Regex("""(?i)\b(let me know|i'll be here|i will be here|let's talk)\b""").containsMatchIn(last) && !t.endsWith(":")) return false
         return t.endsWith(":") || t.endsWith("…") || t.endsWith("...") ||
-            (promiseWords.containsMatchIn(tail.substringAfterLast("\n\n")) && tail.length < 300 && !tail.contains("Summary", true))
+            (promiseWords.containsMatchIn(last) && tail.length < 300 && !tail.contains("Summary", true))
     }
 
 
@@ -647,5 +724,7 @@ object Prompt {
             // Whole function-call blocks first (with their "<｜DSML｜" prefix), then any marker left on its own.
             .replace(invokeBlock, "").replace(invokeTag, "").replace(dsmlTag, "").replace(specialToken, "")
             .replace(dsmlOpen, "").replace(wireTail, "")
+            // Anything still carrying a ｜DSML｜ marker (e.g. "｜DSML｜ parameter>" without its "<") is never text.
+            .replace(dsmlLeftover, "").replace(Regex("""</?(?:function=[\w.-]+|function|parameter=[\w.-]+|tool_call)>"""), "")
             .trimEnd()
 }
