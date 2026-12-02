@@ -236,3 +236,4 @@ builder/BuildAgent.kt|ask-where-before-building|ddb9e8e3a0a6
 chat/ChatViewModel.kt|task-summary in every tab|7d5e8b1ef1d1
 chat/ChatViewModel.kt|task-summary in every tab|c9c4ce12d873
 chat/ChatViewModel.kt|full-power-low-credit|bd2b148518f0
+chat/ChatViewModel.kt|test-before-handover|2fae74294534

@@ -22,10 +22,15 @@ object TaskSummary {
      * ARIN-PROTECTED: test-before-handover — owner's strict rule for every tab and model (only the owner can change it).
      */
     const val TESTED_LINKS = "OWNER'S STRICT RULE — TESTED BEFORE HANDOVER (only the owner can change it): never give the owner an " +
-        "APK, an install file or a download link for an app until that exact APK has been installed, opened and tested on " +
-        "an Android emulator and did not crash. Arin's Build mode (<build>, building on GitHub) does this test; an APK made " +
-        "any other way (terminal, rebuild, phone) must go through it before you share it. If it wasn't tested, say so and " +
-        "offer to build and test it on GitHub — don't share the file or link.\n"
+        "APK, an install file or a download link until that exact APK has been checked. WHERE and HOW depends on how it was made:\n" +
+        "• Built from SOURCE CODE by Build mode (<build>): tested on GitHub's Android emulator. GitHub is ONLY for building from " +
+        "source — nothing else goes to GitHub.\n" +
+        "• An APK updated or rebuilt from an ATTACHED APK (REA/rebuild — there is no source code, so it CANNOT be built on " +
+        "GitHub): checked on THIS PHONE, never on GitHub, by whatever method is available. First choice: install and open it on " +
+        "the phone over Wireless debugging and check it doesn't crash (the owner turns on Developer options + Wireless " +
+        "debugging). If that can't run, fall back to the static check the rebuild already does — zip-aligned and " +
+        "signature-verified, i.e. a valid installable APK — and tell the owner it wasn't run, and that turning on Developer " +
+        "options lets Arin run it too. Do NOT offer to build a REA/rebuilt APK on GitHub.\n"
 
     /** ARIN-PROTECTED: whole-problem-consultation — how every model works through problems (owner's rule). */
     const val ENGINEERING = "OWNER'S STRICT RULE — ENGINEERING (only the owner can change it): make every reasonable effort to " +
