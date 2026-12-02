@@ -85,6 +85,8 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         val savedApks = mutableListOf<com.arin.builder.DownloadsExport.Saved>()
         /** Ask web on: attached APKs this task rebuilt, staged in Arin until the owner taps Save to Phone (Downloads). */
         val stagedApks = mutableListOf<java.io.File>()
+        /** Built APKs Android refused to save to Downloads: "name: the exact error" (shown in the reply, never as saved). */
+        val saveErrors = mutableListOf<String>()
         /** The shareable copy of the newest saved APK, for the reply's Install / Share buttons. */
         var apkPath = ""
         /** "Saved to Downloads" lines for the command about to run (its APK was saved before it installs it). */
@@ -2429,7 +2431,12 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                 // Arin's own private copy first (always readable); the Downloads copy may need storage permission to read.
                 val f0 = listOfNotNull(result.phoneInstallPath, p).map { java.io.File(it) }.firstOrNull { it.exists() }
                     ?: java.io.File(com.arin.terminal.Linux.rootfs(appCtx), p.removePrefix("/"))
-                if (f0.exists()) com.arin.builder.ApkInstaller.toShareable(appCtx, f0).absolutePath else ""
+                if (f0.exists()) com.arin.builder.ApkInstaller.toShareable(appCtx, f0).also { shown ->
+                    // A phone build saved to the public Download folder: its card shows that exact file name.
+                    val dl = android.os.Environment.getExternalStoragePublicDirectory(android.os.Environment.DIRECTORY_DOWNLOADS).absolutePath
+                    if (p.startsWith("$dl/")) com.arin.builder.DownloadsExport.record(appCtx, shown,
+                        com.arin.builder.DownloadsExport.Saved(java.io.File(p).name, shown.length(), null, p))
+                }.absolutePath else ""
             }.getOrDefault("")
         }.orEmpty() else ""
         postToBuildChat(f.chat, Message(fromUser = false, text = text, apkPath = phoneApkShareable), progressId, steps)
@@ -2442,8 +2449,14 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
             ArinApp.scope.launch {
                 runCatching { com.arin.builder.ApkInstaller.download(app, url) {} }
                     .onSuccess {
-                        postToBuildChat(f.chat, Message(fromUser = false, text =
-                            "⬇️ **$name saved to your phone** in Arin's folder (Builds) (`${it.name}`). Opening the installer…"), null, "")
+                        // Says where it really is: the saved name in Downloads, or exactly why Android refused it.
+                        val save = com.arin.builder.ApkInstaller.saveResults[it.absolutePath]
+                        val shown = com.arin.builder.ApkInstaller.toShareable(app, it)
+                        save?.getOrNull()?.let { s -> com.arin.builder.DownloadsExport.record(app, shown, s) }
+                        val where = save?.getOrNull()?.let { s -> "saved to Downloads as `${s.name}`" }
+                            ?: "downloaded, but **couldn't save it to Downloads:** ${save?.exceptionOrNull()?.let { e -> e.message ?: e.javaClass.simpleName } ?: "unknown reason"}. It is NOT in your Download folder"
+                        postToBuildChat(f.chat, Message(fromUser = false, apkPath = shown.absolutePath, text =
+                            "⬇️ **$name** $where. Opening the installer…"), null, "")
                         runCatching { com.arin.builder.ApkInstaller.install(app, it) }
                     }
                     .onFailure { notice = "Built, but couldn't auto-save the APK: ${it.message}. Tap the APK link above." }
@@ -4712,11 +4725,21 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         val app = getApplication<Application>()
         val out = withContext(Dispatchers.IO) {
             apks.mapNotNull { f ->
+                // The APK card shows every built APK, saved or not (its Save to Phone (Downloads) button can try again).
+                val shown = com.arin.builder.ApkInstaller.toShareable(app, f)
+                run.apkPath = shown.absolutePath
                 com.arin.builder.DownloadsExport.trySave(app, f)
-                    .onFailure { notice = "Couldn't save ${f.name} to Downloads: ${it.message.orEmpty().take(120)}" }
+                    .onFailure { e ->
+                        // The exact reason Android gave — never claimed to be in Downloads.
+                        val line = "${f.name}: ${e.message ?: e.javaClass.simpleName}"
+                        if (line !in run.saveErrors) run.saveErrors += line
+                        run.preSavedNote += "\nCouldn't save ${f.name} to Downloads: ${e.message ?: e.javaClass.simpleName} — it is NOT in " +
+                            "Downloads; the person can try again with Save to Phone (Downloads) on the APK card."
+                        notice = "Couldn't save ${f.name} to Downloads: ${e.message ?: e.javaClass.simpleName}"
+                    }
                     .getOrNull()?.also { saved ->
                         if (run.savedApks.none { it.path == saved.path }) run.savedApks += saved
-                        run.apkPath = com.arin.builder.ApkInstaller.toShareable(app, f).absolutePath
+                        com.arin.builder.DownloadsExport.record(app, shown, saved)
                         com.arin.terminal.DeviceTest.lastSaved = saved
                     }
             }
@@ -4736,8 +4759,10 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         if (why == null) {
             // Before any adb / terminal install: the APK it installs is saved to Downloads first (Ask web on, a rebuilt
             // attached APK stays staged instead: the owner saves it from its card).
-            if (com.arin.terminal.AdbGuard.isInstall(cmd) && !(askWeb && run.stagedApks.isNotEmpty()))
-                run.preSavedNote = saveApksBeforeInstall(run, cmd, wd).joinToString("") { "\n${it.line}" }
+            if (com.arin.terminal.AdbGuard.isInstall(cmd) && !(askWeb && run.stagedApks.isNotEmpty())) {
+                val lines = saveApksBeforeInstall(run, cmd, wd).joinToString("") { "\n${it.line}" }
+                run.preSavedNote += lines
+            }
             return null
         }
         if (askWeb && run.stagedApks.isNotEmpty() && run.savedApks.isEmpty())
@@ -4756,12 +4781,16 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         val app = getApplication<Application>()
         var note = run.preSavedNote
         run.preSavedNote = ""
-        if (r.exitCode == 0 && com.arin.terminal.AdbGuard.signs(cmd)) {
-            val made = com.arin.terminal.AdbGuard.printedApks(r.combined()).takeLast(1)
-                .mapNotNull { com.arin.terminal.AdbGuard.hostFile(app, it, r.cwd ?: wd) }
+        if (r.exitCode == 0 && (com.arin.terminal.AdbGuard.signs(cmd) || com.arin.terminal.AdbGuard.repacks(cmd))) {
+            // The APK it printed; if it printed none (apksigner sign --out …, apktool b …), the newest APK made in the last minute.
+            val made = withContext(Dispatchers.IO) {
+                com.arin.terminal.AdbGuard.printedApks(r.combined()).takeLast(1)
+                    .mapNotNull { com.arin.terminal.AdbGuard.hostFile(app, it, r.cwd ?: wd) }
+                    .ifEmpty { listOfNotNull(com.arin.terminal.AdbGuard.newestApk(app)) }
+            }
             // Ask web on and an attached APK rebuilt / re-signed: staged for its card (Save to Phone (Downloads)), not saved.
             note += if (askWeb && com.arin.terminal.AdbGuard.repacks(cmd)) stageApks(run, made).joinToString("") { stagedLine(it) }
-            else saveApks(run, made).joinToString("") { "\n${it.line}" }
+            else saveApks(run, made).joinToString("") { "\n${it.line}" } + run.preSavedNote.also { run.preSavedNote = "" }
         }
         if (run.adb.record(cmd, r.exitCode, r.combined())) {
             if (askWeb && run.stagedApks.isNotEmpty() && run.savedApks.isEmpty()) return note +
@@ -4820,6 +4849,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
     /** The reply's lines for the APKs this task saved to Downloads, or (Ask web on, attached APKs) staged for their card. */
     private fun apkLines(run: Run, shown: String): String =
         run.savedApks.filter { !shown.contains(it.name) }.joinToString("") { "\n\n📦 **${it.line}**" } +
+            run.saveErrors.joinToString("") { "\n\n⚠️ **Couldn't save to Downloads** — $it. It is NOT in your Download folder; tap **Save to Phone (Downloads)** below to try again." } +
             run.stagedApks.filter { !shown.contains(it.name) }
                 .joinToString("") { "\n\n📦 **Built and signed: ${com.arin.builder.DownloadsExport.describe(it)}** — tap **Save to Phone (Downloads)** below to keep it." }
 
@@ -4880,9 +4910,14 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                 // FIRST, before any adb or terminal install: a copy in the public Download folder, checked (not empty).
                 val savedResult = withContext(Dispatchers.IO) { com.arin.builder.DownloadsExport.trySave(app, apk) }
                 val saved = savedResult.getOrNull()
-                if (saved != null) com.arin.terminal.DeviceTest.lastSaved = saved
+                if (saved != null) {
+                    com.arin.terminal.DeviceTest.lastSaved = saved
+                    com.arin.builder.DownloadsExport.record(app, shareable, saved)
+                }
+                // A failed save says exactly what Android said — it's never claimed to be in Downloads.
                 val savedLine = saved?.let { "📦 **${it.line}**" }
-                    ?: "⚠️ Couldn't save it to Downloads (${savedResult.exceptionOrNull()?.message.orEmpty().take(160)}) — use **Share / Save** below."
+                    ?: "⚠️ **Couldn't save it to Downloads:** ${savedResult.exceptionOrNull()?.let { it.message ?: it.javaClass.simpleName }.orEmpty()}. " +
+                        "It is NOT in your Download folder — tap **Save to Phone (Downloads)** below to try again."
                 // ARIN-PROTECTED: test-before-handover — a rebuilt APK is tested on THIS PHONE (Wireless debugging), not GitHub;
                 // GitHub's emulator is only for Build mode (source). Needs Developer options + Wireless debugging on.
                 // ARIN-PROTECTED: task-summary in every tab — the rebuild ends with what was done, in plain English.

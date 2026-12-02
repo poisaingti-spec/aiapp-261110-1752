@@ -59,8 +59,11 @@ object ApkInstaller {
      * install, share or import it later (My Files → Downloads, Virtual Master → Import → Files).
      */
     private fun saveCopy(context: Context, apk: File) {
-        DownloadsExport.trySave(context, apk)
+        saveResults[apk.absolutePath] = DownloadsExport.trySave(context, apk)
     }
+
+    /** How saving each downloaded APK to Downloads went (by its path here): the saved copy, or the exact error. */
+    val saveResults = java.util.concurrent.ConcurrentHashMap<String, Result<DownloadsExport.Saved>>()
 
     /** Opens Android's install screen for [apk]. */
     fun install(context: Context, apk: File) {

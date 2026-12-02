@@ -28,9 +28,10 @@ import com.arin.builder.DownloadsExport
 import kotlinx.coroutines.launch
 
 /**
- * The card under a built APK. The APK is staged in Arin's own storage; nothing is written to the public Download folder
- * until the owner taps "Save to Phone (Downloads)". Then the saved path is shown with a one-tap "Install APK".
- * "Test in Virtual Master" tests the staged APK on the Virtual Master VM (when it's running and reachable by adb).
+ * The card under every signed APK in the chat. It always has "Save to Phone (Downloads)" and, once a copy is in Downloads
+ * (saved automatically or by the button), shows that copy's exact file name and path with a one-tap "Install APK".
+ * Ask web on, an attached APK rebuilt: it's only staged in Arin until the button is tapped (Install appears after saving).
+ * "Test in Virtual Master" tests the APK on the Virtual Master VM (when it's running and reachable by adb).
  */
 @Composable
 fun ApkCard(path: String) {
@@ -38,7 +39,9 @@ fun ApkCard(path: String) {
     val scope = rememberCoroutineScope()
     val apk = remember(path) { java.io.File(path) }
     val exists = remember(path) { apk.isFile && apk.length() > 0 }
-    var saved by remember(path) { mutableStateOf(DownloadsExport.savedCopy(apk)) }
+    /** Staged (Ask web on, attached APK): Install comes only after it's saved to Downloads. */
+    val staged = remember(path) { path.contains("/" + ChatViewModel.STAGED_APKS + "/") }
+    var saved by remember(path) { mutableStateOf(DownloadsExport.recorded(context, apk) ?: DownloadsExport.savedCopy(apk)) }
     var saving by remember(path) { mutableStateOf(false) }
     var error by remember(path) { mutableStateOf<String?>(null) }
     val test = com.arin.terminal.TestTarget.vmTests[path]
@@ -54,8 +57,14 @@ fun ApkCard(path: String) {
             Text("📦 " + if (exists) DownloadsExport.describe(apk) else apk.name, style = MaterialTheme.typography.titleSmall)
             val s = saved
             if (s == null) {
-                Text(if (exists) "Built and signed — kept inside Arin, not in your Download folder yet." else "This APK is no longer on the phone.",
-                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(
+                    when {
+                        !exists -> "This APK is no longer on the phone."
+                        staged -> "Built and signed — kept inside Arin, not in your Download folder yet."
+                        else -> "Built and signed — not in your Download folder yet."
+                    },
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
                 Button(
                     enabled = exists && !saving,
                     modifier = Modifier.fillMaxWidth(),
@@ -65,10 +74,12 @@ fun ApkCard(path: String) {
                             DownloadsExport.saveApkResult(context, apk)
                                 .onSuccess { r ->
                                     saved = r
+                                    DownloadsExport.record(context, apk, r)
                                     com.arin.terminal.DeviceTest.lastSaved = r
                                     android.widget.Toast.makeText(context, "Saved: ${r.path}", android.widget.Toast.LENGTH_LONG).show()
                                 }
-                                .onFailure { error = it.message ?: "Couldn't save it." }
+                                // Exactly what Android said; nothing is claimed to be in Downloads.
+                                .onFailure { error = "Couldn't save it to Downloads: " + (it.message ?: it.javaClass.simpleName) }
                             saving = false
                         }
                     },
@@ -76,12 +87,34 @@ fun ApkCard(path: String) {
                     if (saving) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
                     else Text("💾 Save to Phone (Downloads)")
                 }
+                if (!staged && exists) OutlinedButton(modifier = Modifier.fillMaxWidth(), onClick = {
+                    runCatching { ApkInstaller.install(context, apk) }
+                }) { Text("📲 Install APK") }
             } else {
-                // The confirmation banner: the exact path, and Install in one tap.
-                Text("✅ Saved to ${s.path}", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.primary)
+                // The confirmation banner: the exact saved file name and path, and Install in one tap.
+                Text("✅ Saved to Downloads: ${s.name}", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.primary)
+                Text(s.path, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Button(modifier = Modifier.fillMaxWidth(), onClick = {
                     if (apk.exists()) runCatching { ApkInstaller.install(context, apk) } else gone()
                 }) { Text("📲 Install APK") }
+                // Always there: saves another copy (with a new time in its name).
+                OutlinedButton(
+                    enabled = exists && !saving,
+                    modifier = Modifier.fillMaxWidth(),
+                    onClick = {
+                        saving = true; error = null
+                        scope.launch {
+                            DownloadsExport.saveApkResult(context, apk, fresh = true)
+                                .onSuccess { r ->
+                                    saved = r
+                                    DownloadsExport.record(context, apk, r)
+                                    android.widget.Toast.makeText(context, "Saved: ${r.path}", android.widget.Toast.LENGTH_LONG).show()
+                                }
+                                .onFailure { error = "Couldn't save it to Downloads: " + (it.message ?: it.javaClass.simpleName) }
+                            saving = false
+                        }
+                    },
+                ) { Text(if (saving) "Saving…" else "💾 Save to Phone (Downloads)") }
             }
             error?.let { Text("⚠️ $it", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error) }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {

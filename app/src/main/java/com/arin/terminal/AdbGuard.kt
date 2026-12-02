@@ -71,6 +71,26 @@ class AdbGuard(private val max: Int = MAX_TRIES) {
 
         private fun installFailed(output: String) = Regex("""INSTALL_FAILED|INSTALL_PARSE_FAILED|Failure \[""").containsMatchIn(output)
 
+        /** Folders of Arin's Linux that hold the system, not work: skipped when looking for a freshly built APK. */
+        private val systemDirs = setOf("usr", "opt", "lib", "lib32", "lib64", "libx32", "bin", "sbin", "etc", "var", "proc", "sys",
+            "dev", "boot", "srv", "snap", "run", "media")
+
+        /**
+         * Fallback when a build or signing command printed no APK path: the newest .apk in Arin's Linux modified within
+         * the last [withinMs] (work folders only, not the system ones), or null.
+         */
+        fun newestApk(c: Context, withinMs: Long = 60_000): File? {
+            if (!Linux.installed(c)) return null
+            val root = Linux.rootfs(c)
+            val since = System.currentTimeMillis() - withinMs
+            return runCatching {
+                root.listFiles().orEmpty().filter { it.isDirectory && it.name !in systemDirs }.asSequence()
+                    .flatMap { top -> top.walkTopDown().onEnter { d -> !d.name.startsWith(".gradle") && d.name != "node_modules" && d.name != ".arin-test" }.maxDepth(12) }
+                    .filter { it.isFile && it.name.endsWith(".apk", true) && it.lastModified() >= since && it.length() > 0 }
+                    .maxByOrNull { it.lastModified() }
+            }.getOrNull()
+        }
+
         /** The APK paths an install command names (as written in the command). */
         fun apkArgs(cmd: String): List<String> = apkArg.findAll(cmd).map { it.groupValues[1] }.distinct().toList()
 

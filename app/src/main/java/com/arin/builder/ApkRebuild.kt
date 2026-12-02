@@ -189,13 +189,17 @@ object ApkRebuild {
         if (r.exitCode != 0 || r.error != null) {
             throw RebuildError(r.error ?: cause(r.stderr + "\n" + r.stdout))
         }
-        // The helper prints the finished APK's Linux path on its last stdout line.
+        // The helper prints the finished APK's Linux path on its last stdout line; else any APK path it printed; else the
+        // newest APK made in the last minute — so a built APK is never missed.
         val printed = r.stdout.trim().lines().lastOrNull { it.isNotBlank() }?.trim()
-            ?: throw RebuildError("Rebuild finished but produced no APK path.")
-        val builtInLinux = File(Linux.rootfs(context), printed.removePrefix("/"))
-        if (!builtInLinux.exists()) throw RebuildError("Couldn't find the rebuilt APK at $printed.")
+        val builtInLinux = listOfNotNull(printed?.takeIf { it.endsWith(".apk", true) })
+            .plus(com.arin.terminal.AdbGuard.printedApks(r.stdout + "\n" + r.stderr).reversed())
+            .map { File(Linux.rootfs(context), it.removePrefix("/")) }
+            .firstOrNull { it.isFile && it.length() > 0 }
+            ?: com.arin.terminal.AdbGuard.newestApk(context)
+            ?: throw RebuildError(if (printed == null) "Rebuild finished but produced no APK path." else "Couldn't find the rebuilt APK at $printed.")
         val outDir = File(context.cacheDir, "rebuilt-apks").apply { mkdirs() }
-        val name = File(printed).name.ifBlank { "rebuilt-signed.apk" }
+        val name = builtInLinux.name.ifBlank { "rebuilt-signed.apk" }
         val dest = File(outDir, name)
         builtInLinux.inputStream().use { input -> dest.outputStream().use { input.copyTo(it, 1 shl 16) } }
         dest

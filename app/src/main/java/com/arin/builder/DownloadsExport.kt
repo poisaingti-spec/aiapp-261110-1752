@@ -67,8 +67,8 @@ object DownloadsExport {
         withContext(Dispatchers.IO) { save(context, apk, appName) }
 
     /** [save] off the main thread, reporting a problem instead of throwing (the APK card's Save to Phone button). */
-    suspend fun saveApkResult(context: Context, apk: File): Result<Saved> =
-        withContext(Dispatchers.IO) { runCatching { save(context, apk) } }
+    suspend fun saveApkResult(context: Context, apk: File, fresh: Boolean = false): Result<Saved> =
+        withContext(Dispatchers.IO) { runCatching { if (fresh) done.remove(key(apk)); save(context, apk) } }
 
     /** [save] that reports a problem instead of throwing (the caller says what happened in the chat). */
     fun trySave(context: Context, apk: File, appName: String? = null): Result<Saved> = runCatching { save(context, apk, appName) }
@@ -140,6 +140,26 @@ object DownloadsExport {
         if (u != null && u.scheme == "content") context.contentResolver.openFileDescriptor(u, "r")?.use { it.statSize > 0 } == true
         else File(s.path).length() > 0
     }.getOrDefault(false)
+
+    // ---- Which Downloads copy belongs to which APK in the chat (kept across restarts, so its card shows the saved name) ----
+
+    private const val PREFS = "arin-apk-saves"
+
+    /** Remembers that [apk] (the copy a chat card shows) was saved to Downloads as [s]. */
+    fun record(c: Context, apk: File, s: Saved) {
+        runCatching {
+            c.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+                .putString(apk.absolutePath, listOf(s.name, s.path, s.uri?.toString().orEmpty(), s.size.toString()).joinToString("\u0000"))
+                .apply()
+        }
+    }
+
+    /** The Downloads copy recorded for [apk], if any. */
+    fun recorded(c: Context, apk: File): Saved? = runCatching {
+        val v = c.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(apk.absolutePath, null) ?: return null
+        val p = v.split('\u0000')
+        Saved(p[0], p.getOrElse(3) { "-1" }.toLongOrNull() ?: -1L, p.getOrElse(2) { "" }.takeIf { it.isNotEmpty() }?.let { Uri.parse(it) }, p[1])
+    }.getOrNull()
 
     /** "name (12.3 MB)". */
     fun describe(f: File): String = f.name + " (" + String.format(Locale.US, "%.1f MB", f.length() / 1_048_576.0) + ")"
