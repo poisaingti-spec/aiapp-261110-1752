@@ -90,7 +90,9 @@ if [ -d "$IN" ]; then
       say "Using native aapt2: $("$A2" version 2>/dev/null | head -1)"
       # A leftover build folder from the failed run can hold half-compiled resources: start clean.
       rm -rf "$IN/build"
-      J -jar "$TOOLS/apktool.jar" b --aapt "$A2" -f -o "$built" "$IN" >&2 || die "apktool couldn't rebuild $IN with the native aapt2 (see the messages above)."
+      # The native aapt2 is an Android (bionic) program: it looks for Android's time-zone file, which Linux doesn't have,
+      # and prints "couldn't find any tzdata when looking for Asia/Kolkata". An empty TZ means UTC with no file lookup.
+      TZ= J -jar "$TOOLS/apktool.jar" b --aapt "$A2" -f -o "$built" "$IN" >&2 || die "apktool couldn't rebuild $IN with the native aapt2 (see the messages above)."
     fi
   elif [ -f "$IN/AndroidManifest.xml" ] || [ -f "$IN/AndroidManifest.xml.json" ] || ls "$IN"/smali* >/dev/null 2>&1; then
     say "Rebuilding $IN with APKEditor…"
