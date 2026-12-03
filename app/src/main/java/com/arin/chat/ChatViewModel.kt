@@ -3621,7 +3621,8 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                     if (useTerminal) system += com.arin.terminal.Linux.TOOLS_NOTE // ARIN-PROTECTED: apk-toolkit in every tab
                 }
                 // web-ask: the owner's Web AI sites, which the main model may ask (the owner sends and brings answers back).
-                if (!offline && askWeb) com.arin.webai.WebAsk.note(app)?.let { system += it }
+                // A plain question isn't sent to them: the model answers it itself (coding tasks still always ask).
+                if (!offline && askWeb && !run.quick) com.arin.webai.WebAsk.note(app)?.let { system += it }
                 var recalls = 0
                 var claudeAsks = 0
                 // A model that writes broken tool calls: retried with plain tags, then the AI helper does that step.
@@ -4046,7 +4047,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                     }
                     // web-ask: the main model asked one of the owner's Web AI sites. Arin asks it in the background (with the
                     // chat files the model named) and the reply waits for the answer; the owner steps in only if the site needs them.
-                    val webAsk = if (askWeb && run.webAsks < com.arin.webai.WebAsk.MAX_ASKS) com.arin.webai.WebAsk.parse(full) else null
+                    val webAsk = if (askWeb && !run.quick && run.webAsks < com.arin.webai.WebAsk.MAX_ASKS) com.arin.webai.WebAsk.parse(full) else null
                     if (webAsk != null) {
                         run.webAsks++
                         turns += Turn(false, full)
@@ -5699,6 +5700,8 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
      */
     private fun webAskGate(run: Run, codeWrite: Boolean, offline: Boolean): String? {
         if (!askWeb || offline || run.webAsks > 0 || run.webNudges >= 2) return null
+        // A plain question ("is the apk ready?") is answered by the model itself; writing code still always goes to a site.
+        if (run.quick && !codeWrite) return null
         if (com.arin.webai.WebAiStore.all(getApplication()).isEmpty()) return null
         run.webNudges++
         return if (codeWrite)
