@@ -421,11 +421,15 @@ smali_direct_inject(){
   local dexdir="$work/smali_dex"
   mkdir -p "$dexdir"
   local sdir name dex_name built_any=0
-  for sdir in "$in_dir"/smali "$in_dir"/smali_classes*; do
+  # apktool layout: smali/, smali_classes2/…   APKEditor layout: smali/classes/, smali/classes2/…
+  for sdir in "$in_dir"/smali "$in_dir"/smali_classes* "$in_dir"/smali/classes*; do
     [ -d "$sdir" ] || continue
     name=$(basename "$sdir")
-    if [ "$name" = "smali" ]; then dex_name="classes.dex"
-    else dex_name="${name#smali_}.dex"; fi
+    case "$name" in
+      smali) [ -d "$in_dir/smali/classes" ] && continue; dex_name="classes.dex" ;;
+      smali_*) dex_name="${name#smali_}.dex" ;;
+      *) dex_name="$name.dex" ;;
+    esac
     say "Assembling $name -> $dex_name…"
     J -jar "$TOOLS/smali.jar" assemble "$sdir" -o "$dexdir/$dex_name" >&2 || return 1
     built_any=1
@@ -537,15 +541,34 @@ if [ -d "$IN" ]; then
 
   elif [ -f "$IN/AndroidManifest.xml" ] || [ -f "$IN/AndroidManifest.xml.json" ] || ls "$IN"/smali* >/dev/null 2>&1; then
     say "Rebuilding $IN with APKEditor…"
-    if ! J -jar "$TOOLS/APKEditor.jar" b -f -i "$IN" -o "$built" >&2; then
+    # APKEditor's own output is kept, so a failure names the file and the reason instead of "see the messages above".
+    run_apkeditor_build(){ J -jar "$TOOLS/APKEditor.jar" b -f -i "$IN" -o "$built" 2>&1 | tee "$work/apkeditor.log" >&2; }
+    if ! run_apkeditor_build || ! is_apk "$built"; then
       say "APKEditor failed — checking for a newer APKEditor release and retrying…"
       if ensure_jar "$TOOLS/APKEditor.jar" "APKEditor" "REAndroid/APKEditor" 'APKEditor-[0-9.]+\.jar$' \
            "https://github.com/REAndroid/APKEditor/releases/latest/download/APKEditor.jar" 1; then
-        J -jar "$TOOLS/APKEditor.jar" b -f -i "$IN" -o "$built" >&2 \
-          || die "APKEditor couldn't rebuild $IN (see the messages above)."
-      else
-        die "APKEditor couldn't rebuild $IN (see the messages above)."
+        run_apkeditor_build || true
       fi
+    fi
+    if ! is_apk "$built"; then
+      why=$(grep -iE 'error|exception|invalid|failed|not found|unexpected|line [0-9]+' "$work/apkeditor.log" 2>/dev/null \
+        | grep -vE '^\s+at ' | head -4 | tr '\n' ' ' | cut -c1-400)
+      # The code (smali) can still be rebuilt on its own when only the code was changed: assemble it and put it into a
+      # copy of the original APK (its resources and manifest kept as they were).
+      decoded=$(find "$IN" -type f -printf '%T@\n' 2>/dev/null | sort -n | head -1 | cut -d. -f1)
+      edited=$(find "$IN/resources" "$IN/res" "$IN/AndroidManifest.xml" "$IN/AndroidManifest.xml.json" -type f \
+        -newermt "@$(( ${decoded:-0} + 120 ))" 2>/dev/null | head -1)
+      [ -n "$edited" ] && die "APKEditor couldn't rebuild $IN: ${why:-no reason given}. You edited $edited — check that file, then tap Resume rebuild."
+      orig=$(find_original_apk "$IN" "" || true)
+      if [ -z "$orig" ]; then
+        # The APK attached in the chat (Arin keeps attachments in /root/files): the newest one there.
+        orig=$(find /root/files -maxdepth 2 -type f -iname '*.apk' ! -path '*/signed/*' -printf '%T@ %p\n' 2>/dev/null \
+          | sort -rn | awk '{ $1=""; sub(/^ /,""); print }' | while read -r c; do is_apk "$c" && { echo "$c"; break; }; done)
+      fi
+      [ -n "$orig" ] || die "APKEditor couldn't rebuild $IN: ${why:-no reason given}. Put the original APK in /root/files and tap Resume rebuild."
+      say "APKEditor couldn't rebuild it (${why:-no reason given}). Only the code was changed, so rebuilding the code into a copy of $orig…"
+      smali_direct_inject "$IN" "$orig" "$built" \
+        || die "APKEditor couldn't rebuild $IN (${why:-no reason given}), and assembling its smali code failed too (see the smali error above)."
     fi
   else
     one=$(ls "$IN"/*.apk 2>/dev/null | head -1)
