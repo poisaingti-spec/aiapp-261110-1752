@@ -135,6 +135,7 @@ object Harness {
             var quiet = 0L
             var retries = 0
             var toolRunning = false // a command of Claude Code's is running (it stays silent meanwhile)
+            var continued = false // a turn that ran past MAX_TURN_MS was continued once in the same session
             try {
                 while (!finished) {
                     val lines = withContext(Dispatchers.IO) { readNew(session, out) }
@@ -198,7 +199,19 @@ object Harness {
                     }
                     if (!finished) {
                         delay(150); waited += 150
-                        if (waited > 40 * 60_000L) throw LlmException("The model took too long to answer.")
+                        // A long task that is still working isn't cut off at 40 minutes any more: the "stuck" checks below stop a
+                        // silent one. Past MAX_TURN_MS it's continued once in the same session (nothing is lost), then stopped.
+                        if (waited > MAX_TURN_MS) {
+                            if (continued) throw LlmException("The model took too long to answer (continued once, then still not finished).")
+                            continued = true; waited = 0L; quiet = 0L
+                            com.arin.builder.LiveFeed.add("Arin ▸", "still working after a long time — continuing in the same session")
+                            send(Delta.Thinking("\n▸ Arin: the task ran a very long time — continuing it in the same session (nothing is lost)\n"))
+                            withContext(NonCancellable) { stop(session, keepSession = true) }
+                            start(session, system, tools)
+                            session.readFrom = withContext(Dispatchers.IO) { if (out.exists()) out.length() else 0L }
+                            send(session, JSONObject().put("type", "user").put("message", JSONObject().put("role", "user")
+                                .put("content", JSONArray().put(JSONObject().put("type", "text").put("text", CONTINUE_TEXT)))).toString() + "\n")
+                        }
                         // Every few seconds: is the process still there? A dead one never answers.
                         if (waited % 3_000L == 0L && !withContext(Dispatchers.IO) { alive(session) })
                             throw LlmException("Claude Code stopped before answering")
@@ -215,6 +228,11 @@ object Harness {
         } finally { session.lock.unlock() }
         trim()
     }
+
+    /** The longest one answer (a whole Claude Code task) may run before it's continued once: 3 hours. */
+    private const val MAX_TURN_MS = 3 * 60 * 60_000L
+
+    private const val CONTINUE_TEXT = "Continue exactly where you left off. Don't redo finished steps."
 
     private fun cap(t: String): String = if (t.length <= 24_000) t else t.take(16_000) + "\n…(cut: ${t.length - 22_000} characters)…\n" + t.takeLast(6_000)
 
