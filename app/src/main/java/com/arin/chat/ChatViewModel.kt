@@ -75,6 +75,11 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
     inner class Run(val chat: String, val chatTitle: String, val base: List<Message>) {
         /** When this reply (task) started: an APK built after this is one this task made. */
         val started = System.currentTimeMillis()
+        /** The owner's message is a plain question (not a task): answered directly, reasoning off, no tools. */
+        val quick: Boolean by lazy {
+            val last = base.lastOrNull { it.fromUser }
+            last != null && Prompt.isQuickQuestion(last.text, last.attachments.isNotEmpty())
+        }
         /** How often this reply asked a Web AI site (web-ask: at most WebAsk.MAX_ASKS). */
         var webAsks = 0
         /** How often this reply was sent back for skipping the Web AI site (Ask web on; at most twice). */
@@ -3737,9 +3742,9 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                                 try {
                                     run.who = bossName
                                     if (run.status == null) run.status = "$bossName is working on your message"
-                                    try { steerable(Llm.stream(p, key, m, system + (if (formatHint) PLAIN_TOOLS_NOTE else ""), sent, cache = saveCredits, endpoint = endpoint, conv = run.chat,
+                                    try { steerable(Llm.stream(p, key, m, system + (if (formatHint) PLAIN_TOOLS_NOTE else "") + quickNote(run, ran), sent, cache = saveCredits, endpoint = endpoint, conv = run.chat,
                                         boss = bossLean, hard = bossLean && (userSaid.length > 400 || hardWords.containsMatchIn(userSaid) ||
-                                            ran.any { it.kind != "steer" && (it.exitCode ?: 0) != 0 })), run).collect { d ->
+                                            ran.any { it.kind != "steer" && (it.exitCode ?: 0) != 0 }), quick = run.quick && ran.isEmpty()), run).collect { d ->
                                         if (run.steerPending) throw SteerInterrupt()
                                         if (firstAt == 0L) { firstAt = System.currentTimeMillis(); waitJob.cancel(); run.status = null }
                                         val nowMs = System.currentTimeMillis()
@@ -4855,6 +4860,10 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
     private fun stagedNote(run: Run): String =
         (run.stagedApks.lastOrNull()?.let { "The signed APK (${it.name}) is kept in Arin and shown on a card in the chat. " } ?: "") +
             com.arin.builder.DownloadsExport.manualInstallStaged()
+
+    /** A plain question, before anything has run: the "answer directly" note (otherwise nothing). */
+    private fun quickNote(run: Run, ran: List<com.arin.data.CommandRun>): String =
+        if (run.quick && ran.isEmpty()) Prompt.QUICK_ANSWER_NOTE else ""
 
     /** The reply's lines for the APKs this task saved to Downloads, or (Ask web on, attached APKs) staged for their card. */
     private fun apkLines(run: Run, shown: String): String =

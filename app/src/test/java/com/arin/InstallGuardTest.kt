@@ -159,3 +159,26 @@ class WebPatchTest {
         assertNotNull(com.arin.webai.WebPatch.check("xml", null, "<a><b></a>"))
     }
 }
+
+/** Plain questions are answered directly; requests to do something are tasks. */
+class QuickQuestionTest {
+    private fun q(t: String, att: Boolean = false) = com.arin.llm.Prompt.isQuickQuestion(t, att)
+
+    @Test fun questionsAreQuick() {
+        assertTrue(q("is the apk ready"))
+        assertTrue(q("Is the APK ready?"))
+        assertTrue(q("what did you change?"))
+        assertTrue(q("did the rebuild work?"))
+        assertTrue(q("where is the apk saved?"))
+    }
+
+    @Test fun tasksAreNot() {
+        assertFalse(q("fix the smali error in Dump.smali and rebuild"))
+        assertFalse(q("can you fix the crash?"))
+        assertFalse(q("rebuild it"))
+        assertFalse(q("Change the app name to Journey"))
+        assertFalse(q("is this apk safe?", att = true))
+        assertFalse(q("carry on"))
+        assertFalse(q("what " + "x".repeat(200) + "?"))
+    }
+}

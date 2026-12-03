@@ -313,6 +313,30 @@ object Prompt {
     /** Loose leftovers of a function-call format (｜DSML｜…, invoke name=, function_calls, <tool_call>, <function=…>). */
     private val wireMarker = Regex("""(?i)[|｜]\s*DSML\s*[|｜]|\binvoke\s+name\s*=|function_calls|<tool_call>|<function=[\w.-]+>|<[|｜]\s*tool""")
 
+    // ---- Plain questions get a direct answer (no reasoning, no tools), tasks get the full agent ----
+
+    private val questionStart = Regex("""(?i)^\s*(is|are|was|were|am|do|does|did|has|have|had|what|what's|whats|why|how|when|where|which|who|whose|will|would|should|shall|can|could|may|might|isn't|aren't|didn't|doesn't|hasn't|any|ok|okay)\b""")
+    private val taskWords = Regex("""(?i)\b(fix|build|rebuild|make|add|change|update|create|remove|delete|install|implement|write|run|decompile|modify|patch|convert|upload|save|test|deploy|push|edit|rename|replace|generate|draw|search|find|download|translate|apply|refactor|debug|continue|carry on|resume|retry|try again|do it|go ahead|start|redo)\b""")
+    private val askToDo = Regex("""(?i)^\s*(can|could|would|will)\s+(you|u)\s+(please\s+)?\w+""")
+
+    /**
+     * True for a short plain question about the work so far ("is the apk ready?", "what did you change?") that should be
+     * answered directly — no reasoning, no commands. A request to DO something ("can you fix…", "rebuild it"), anything
+     * with an attachment, or a long message is a task and gets the full agent.
+     */
+    fun isQuickQuestion(text: String, hasAttachment: Boolean): Boolean {
+        val t = text.trim()
+        if (hasAttachment || t.isEmpty() || t.length > 160 || t.count { it == '\n' } > 1) return false
+        if (askToDo.containsMatchIn(t) && taskWords.containsMatchIn(t)) return false
+        if (taskWords.containsMatchIn(t) && !t.trimEnd().endsWith("?")) return false
+        return t.trimEnd().endsWith("?") || questionStart.containsMatchIn(t)
+    }
+
+    /** Added to the instructions for a plain question: answer it straight away. */
+    const val QUICK_ANSWER_NOTE = "\n\nTHIS MESSAGE IS A QUESTION, NOT A TASK: answer it directly and briefly from what this " +
+        "conversation already shows (what was built, saved, changed or failed). Don't plan, don't write code and don't run " +
+        "commands or tools. Only if the answer truly can't be known without looking, run ONE quick read-only check."
+
     /** True when [reply] contains a tool call in a format Arin couldn't run (so nothing ran). */
     fun hasUnreadToolCall(reply: String): Boolean = wireMarker.containsMatchIn(reply)
 
