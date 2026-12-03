@@ -325,6 +325,19 @@ fun SettingsScreen(vm: ChatViewModel, onBack: () -> Unit, openClaudeCode: Boolea
             FoldSection("Storage", "One protected Arin folder · Free up space · Backup") {
                 com.arin.settings.StorageSection(vm)
             }
+            // Parts the owner removed from Arin (by asking Arin): each comes back with one tap, no rebuild.
+            if (com.arin.data.Features.hidden.isNotEmpty()) Section("Hidden features") {
+                val ctx = androidx.compose.ui.platform.LocalContext.current
+                com.arin.data.Features.Feature.entries.filter { it.key in com.arin.data.Features.hidden }.forEach { f ->
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(f.label, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+                        TextButton(onClick = {
+                            com.arin.data.Features.setHidden(ctx, f, false)
+                            if (f == com.arin.data.Features.Feature.REVERSE_ENGINEERING) com.arin.data.Features.setHidden(ctx, com.arin.data.Features.Feature.REA, false)
+                        }) { Text("Show again") }
+                    }
+                }
+            }
             Section("Your data") {
                 OutlinedButton(onClick = { confirmClear = true }) { Text("Delete all chats and projects") }
             }
@@ -548,13 +561,15 @@ private fun LinuxSettings(vm: ChatViewModel) {
             if (vm.linuxInstalled) TextButton(onClick = { confirmRemove = true }) { Text("Uninstall", color = MaterialTheme.colorScheme.error) }
         }
         com.arin.terminal.Linux.Tool.entries.forEach { tool ->
+            // The APK toolkit row is hidden when reverse engineering was removed from the app.
+            if (tool == com.arin.terminal.Linux.Tool.APK_TOOLKIT && !com.arin.data.Features.reverseEngineeringAllowed) return@forEach
             val on = vm.toolInstalled(tool)
             ToolRow(tool.label, tool.detail, on) {
                 if (on) TextButton(onClick = { vm.uninstallTool(tool) }) { Text("Uninstall", color = MaterialTheme.colorScheme.error) }
                 else OutlinedButton(onClick = { vm.installDevTools() }) { Text("Install") }
             }
         }
-        ToolRow("REA", "Reverse Engineer Anything (AI agent for apps and APKs)", reaOn) {
+        if (com.arin.data.Features.reaAllowed) ToolRow("REA", "Reverse Engineer Anything (AI agent for apps and APKs)", reaOn) {
             if (reaOn) {
                 TextButton(onClick = { vm.repairRea() }) { Text("Repair") }
                 TextButton(onClick = { vm.uninstallRea() }) { Text("Uninstall", color = MaterialTheme.colorScheme.error) }

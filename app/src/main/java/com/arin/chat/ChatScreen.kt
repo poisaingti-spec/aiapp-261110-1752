@@ -879,7 +879,8 @@ private fun ChatMenu(vm: ChatViewModel) {
                 text = { Text(if (vm.askWeb) "✓ Ask web on (your Web AI sites)" else "Ask web off — Arin works alone") },
                 onClick = { open = false; vm.toggleAskWeb(!vm.askWeb) },
             )
-            DropdownMenuItem(
+            // Hidden when the owner removed REA (or all of reverse engineering) from the app.
+            if (com.arin.data.Features.reaAllowed) DropdownMenuItem(
                 text = { Text(if (vm.reaActive()) "✓ Reverse engineering (REA) on" else "Activate reverse engineering (REA)") },
                 onClick = { open = false; vm.toggleRea(!vm.reaActive()) },
             )

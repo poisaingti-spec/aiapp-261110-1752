@@ -140,5 +140,7 @@ fun AppShell(vm: ChatViewModel) {
     }
     // Before a built APK is tested: where to test it (Virtual Master VM, this phone, GitHub, or Downloads only).
     com.arin.terminal.TestTargetDialog()
+    // Arin changing itself (remove / bring back a part, repair): the owner says Yes or No first.
+    com.arin.data.SelfChangeDialog()
     }
 }

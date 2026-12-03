@@ -3619,6 +3619,9 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                     com.arin.selffix.LinuxGitHub.sync(app, gh)
                     system += com.arin.selffix.LinuxGitHub.note(gh)
                     if (useTerminal) system += com.arin.terminal.Linux.TOOLS_NOTE // ARIN-PROTECTED: apk-toolkit in every tab
+
+                    // How Arin changes itself without a rebuild (arin-self).
+                    if (useTerminal) system += SELF_NOTE
                 }
                 // web-ask: the owner's Web AI sites, which the main model may ask (the owner sends and brings answers back).
                 // A plain question isn't sent to them: the model answers it itself (coding tasks still always ask).
@@ -3950,7 +3953,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                         } else if (shellProblem != null) {
                             com.arin.data.CommandRun(label, shellProblem, 1)
                         } else if (blocked != null) {
-                            com.arin.data.CommandRun(label, blocked, 1)
+                            com.arin.data.CommandRun(label, blocked.removePrefix(SELF_OK), if (blocked.startsWith(SELF_OK)) 0 else 1)
                         } else {
                             run.status = when (action) {
                                 is Prompt.AgentAction.Install -> "Installing " + action.spec.take(60)
@@ -4709,7 +4712,8 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
      * For the UI: show the Rebuild & install button in the Rebuild chat, the reverse-engineering chat, AND any chat
      * where REA is switched on from the ⋮ menu (it had no button there, so an edited app could never be rebuilt).
      */
-    val isReverseEngineering: Boolean get() = isReverseEngineeringChat() || isRebuildChat() || reaOn
+    val isReverseEngineering: Boolean get() =
+        com.arin.data.Features.reverseEngineeringAllowed && (isReverseEngineeringChat() || isRebuildChat() || reaOn)
 
     /** For the UI: the open chat is the Rebuild tab (change & reinstall an app). */
     val isRebuildTab: Boolean get() = isRebuildChat()
@@ -4768,6 +4772,8 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
      */
     private suspend fun beforeCommand(run: Run, cmd: String, wd: String?): String? {
         run.preSavedNote = ""
+        // `arin-self …`: Arin changes itself (no rebuild) — handled here, never sent to the terminal.
+        selfCommand(cmd)?.let { return it }
         run.retries.check(cmd, wd)?.let { return it }
         val why = run.adb.check(cmd)
         if (why == null) {
@@ -4955,6 +4961,71 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         }.getOrNull() ?: last
     }
 
+    // ---- Arin changing itself while it runs (no rebuild): `arin-self` ----
+
+    /**
+     * Handles `arin-self <action> [part]` (null for any other command). Every change is confirmed by the owner first.
+     * Returns the result for the model, starting with [SELF_OK] when it was done.
+     */
+    private suspend fun selfCommand(cmd: String): String? {
+        val m = Regex("""^\s*arin-self\s+(\w+)(?:\s+([\w-]+))?\s*$""").find(cmd.trim()) ?: return null
+        val app = getApplication<Application>()
+        val action = m.groupValues[1].lowercase()
+        val arg = m.groupValues[2].lowercase()
+        val F = com.arin.data.Features
+        fun status() = "Removed parts: " + (com.arin.data.Features.Feature.entries.filter { it.key in F.hidden }.joinToString { it.label }.ifEmpty { "none" }) +
+            ". REA installed: ${reaInstalled()}. APK toolkit installed: ${toolInstalled(com.arin.terminal.Linux.Tool.APK_TOOLKIT)}. " +
+            "Linux installed: $linuxReady."
+        val feature = F.byKey(arg)
+        return when (action) {
+            "status" -> SELF_OK + status()
+            "hide", "remove" -> {
+                if (arg == "apk_toolkit" || arg == "apk-toolkit") {
+                    if (!F.confirm("Uninstall the APK toolkit?", "Arin wants to uninstall the APK toolkit (jadx, apktool, APKEditor, " +
+                            "signers) from its Linux. You can install it again in Settings → Linux.")) return "The owner said No — nothing was changed."
+                    uninstallTool(com.arin.terminal.Linux.Tool.APK_TOOLKIT)
+                    return SELF_OK + "Uninstalling the APK toolkit now (in the background)."
+                }
+                feature ?: return "Unknown part \"$arg\". Parts: " + com.arin.data.Features.Feature.entries.joinToString { it.key } + ", apk_toolkit."
+                if (!F.confirm("Remove ${feature.label}?", "Arin wants to remove ${feature.label} from the app. ${feature.what} " +
+                        "You can bring it back any time (Settings → Hidden features, or ask Arin).")) return "The owner said No — nothing was changed."
+                F.setHidden(app, feature, true)
+                reaOn = false
+                reaMissing = false
+                if (reaInstalled() || mcpServers.any { it.name == com.arin.mcp.Mcp.REA.name }) uninstallRea()
+                SELF_OK + "${feature.label} removed from the app (no rebuild needed). ${feature.what} " +
+                    "It comes back with: arin-self show ${feature.key}"
+            }
+            "show", "restore", "add" -> {
+                feature ?: return "Unknown part \"$arg\". Parts: " + com.arin.data.Features.Feature.entries.joinToString { it.key } + "."
+                F.setHidden(app, feature, false)
+                // Bringing back reverse engineering brings back REA too.
+                if (feature == com.arin.data.Features.Feature.REVERSE_ENGINEERING) F.setHidden(app, com.arin.data.Features.Feature.REA, false)
+                SELF_OK + "${feature.label} is back in the app." +
+                    (if (!reaInstalled() && feature == com.arin.data.Features.Feature.REA) " REA isn't installed: run arin-self repair rea to install it." else "")
+            }
+            "repair", "fix", "install" -> when (arg) {
+                "rea" -> {
+                    if (!F.reaAllowed) return "REA is removed from the app. Bring it back first: arin-self show rea"
+                    if (!F.confirm(if (reaInstalled()) "Repair REA?" else "Install REA?", "Arin wants to " +
+                            (if (reaInstalled()) "repair REA (reinstall its program and restart it)" else "install REA in its Linux") +
+                            ". This downloads files and takes a few minutes.")) return "The owner said No — nothing was changed."
+                    if (reaInstalled()) repairRea() else setUpRea()
+                    SELF_OK + (if (reaInstalled()) "Repairing REA now" else "Installing REA now") +
+                        " (in the background; the chat shows its progress). Tell the person it'll be ready in a few minutes."
+                }
+                "tools", "apk_toolkit", "linux_tools" -> {
+                    if (!F.confirm("Install / repair Arin's tools?", "Arin wants to install or update Java, the Android build " +
+                            "tools and the APK toolkit in its Linux. This downloads files and takes a few minutes.")) return "The owner said No — nothing was changed."
+                    installDevTools()
+                    SELF_OK + "Installing / repairing the tools now (in the background)."
+                }
+                else -> "Unknown repair \"$arg\". Repairs: rea, tools."
+            }
+            else -> "Unknown arin-self action \"$action\". Use: arin-self status | hide <part> | show <part> | repair rea | repair tools | remove apk_toolkit"
+        }
+    }
+
     /** The APKs an install command [cmd] (run in [workDir]) names, saved to Downloads before it runs. */
     private suspend fun saveApksBeforeInstall(run: Run, cmd: String, workDir: String?): List<com.arin.builder.DownloadsExport.Saved> {
         val app = getApplication<Application>()
@@ -5134,7 +5205,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         private set
 
     /** Whether REA is active in the open chat (its name, or the per-chat switch). */
-    fun reaActive() = isReverseEngineeringChat() || reaOn
+    fun reaActive() = com.arin.data.Features.reaAllowed && (isReverseEngineeringChat() || reaOn)
 
     fun toggleRea(on: Boolean) {
         reaOn = on
@@ -5751,6 +5822,18 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     companion object {
+        /** Marks an `arin-self` result that was done (its step counts as a success). */
+        const val SELF_OK = "\u0001ok\u0001"
+
+        /** Tells the model how Arin changes itself without a rebuild. */
+        const val SELF_NOTE = "\n\nCHANGING ARIN ITSELF (no rebuild): when the owner asks to remove, hide or bring back a part of Arin, or " +
+            "to fix Arin itself, run ONE of these as a command — Arin handles it and asks the owner to confirm: " +
+            "<run>arin-self status</run> (what's removed / installed), <run>arin-self hide rea</run>, <run>arin-self hide " +
+            "reverse_engineering</run> (removes all of reverse engineering: REA, its chats, Rebuild & install, the APK toolkit row), " +
+            "<run>arin-self show rea</run> / <run>arin-self show reverse_engineering</run> (bring back), <run>arin-self repair " +
+            "rea</run> (install or repair REA), <run>arin-self repair tools</run>, <run>arin-self remove apk_toolkit</run>. " +
+            "Anything else that needs Arin's own code changed can't be done this way: say it needs an Arin update."
+
         /** Folder in Arin's storage for APKs staged for the Save to Phone (Downloads) card (Ask web on, attached APKs). */
         const val STAGED_APKS = "staged-apks"
 
